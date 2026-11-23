@@ -1379,15 +1379,14 @@ class MainWindowTest(UiBase):
         self.wait_state("pass", "fail", "error")
         w.next_piece()                                    # 寫入第一片
         self.wait_state("pass", "fail", "error")
-        with mock.patch.object(mw, "QSettings") as prefs:
-            prefs.return_value.value.return_value = tmp.name
+        with mock.patch.object(mw, "detect_data_dir", return_value=Path(tmp.name)):  # EXP-06：模擬隨身碟掛載於檢測數據
             dlg = mw.ExportDialog(w.sink, w)
             holder = QWidget()
             self.addCleanup(holder.deleteLater)
             dlg.setParent(holder, dlg.windowFlags())      # 同 _modal：顯示時移到遮罩層下
             self.addCleanup(dlg.deleteLater)
             self.assertEqual(dlg.name.text(), f"平整檢查_{datetime.now():%Y-%m-%d}")  # 預設檔名
-            self.assertEqual(dlg.folder_edit.text(), tmp.name)                    # 上次的資料夾
+            self.assertEqual(dlg.folder_edit.text(), tmp.name)                    # EXP-06 預設資料夾（偵測到的檢測數據掛載點）
             dlg.name.setText("A線 第1班")                                          # 使用者改檔名
             self.assertIn(str(Path(tmp.name) / "A線 第1班.xlsx"), dlg.info.text())
             dlg._save()
@@ -1397,7 +1396,6 @@ class MainWindowTest(UiBase):
             self.assertIn(str(out), dlg.info.text())                             # 顯示完整路徑
             self.assertTrue(dlg.open_folder.isVisibleTo(dlg))
             self.assertIn("已儲存 1 筆", w.toast.history[-1])
-            prefs.return_value.setValue.assert_called_with("export_dir", tmp.name)
             out.write_bytes(b"old")                                              # 同名檔案：要再按一次
             dlg._save()
             self.assertEqual(dlg.save.text(), "覆蓋儲存")
@@ -1424,6 +1422,22 @@ class MainWindowTest(UiBase):
             dlg.folder_edit.textEdited.emit(str(sub / "gone"))                   # 不存在的資料夾
             self.assertFalse(dlg.save.isEnabled())
             self.assertIn("資料夾不存在", dlg.info.text())
+
+    def test_detect_data_dir_follows_usb(self):  # EXP-06：匯出預設資料夾依隨身碟掛載狀態
+        from unittest import mock
+        from flatness.ui import main_window as mw
+        with tempfile.TemporaryDirectory() as home:
+            home_p = Path(home)
+            detect = home_p / mw.DETECT_DIR_NAME
+            detect.mkdir()
+            with mock.patch.object(mw.Path, "home", return_value=home_p):
+                with mock.patch.object(mw.os.path, "ismount", return_value=True):
+                    self.assertEqual(mw.detect_data_dir(), detect)               # 隨身碟已掛載 → 檢測數據
+                with mock.patch.object(mw.os.path, "ismount", return_value=False):
+                    self.assertEqual(mw.detect_data_dir(), home_p)               # 未插入（非掛載點）→ 家目錄
+                detect.rmdir()
+                with mock.patch.object(mw.os.path, "ismount", return_value=True):
+                    self.assertEqual(mw.detect_data_dir(), home_p)               # 檢測數據 不存在 → 家目錄
 
     def test_first_next_writes_nothing(self):  # MEA-02
         self.win.detect()

@@ -1943,7 +1943,8 @@ class SettingsDialog(QDialog):
     # ---------------------------------------------------------------- 匯入、還原、下載（UPL）
 
     def _import(self):
-        path = pick_path(self, "匯入定義檔", str(Path.home()), name_filter="DL-EN1 定義檔 (*.json)")
+        from .main_window import detect_data_dir  # 起始目錄：有隨身碟→檢測數據，否則家目錄（EXP-06、UPL-03）
+        path = pick_path(self, "匯入定義檔", str(detect_data_dir()), name_filter="DL-EN1 定義檔 (*.json)")
         if path:
             self.import_file(Path(path))
 
@@ -1989,8 +1990,9 @@ class SettingsDialog(QDialog):
             self.import_file(files[labels.index(choice)], label=f"從備份還原 {choice}")
 
     def _download(self):
+        from .main_window import detect_data_dir  # 起始目錄：有隨身碟→檢測數據，否則家目錄（EXP-06、UPL-03）
         defn = lan.definition_from(self.original.values(), self.names_original)
-        path = pick_path(self, "下載目前設定", str(Path.home() / "dl-en1.json"), mode="save",
+        path = pick_path(self, "下載目前設定", str(detect_data_dir() / "dl-en1.json"), mode="save",
                          name_filter="DL-EN1 定義檔 (*.json)")
         if not path:
             return

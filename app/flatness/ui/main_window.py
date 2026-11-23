@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QDateEdit, QDialog, QFileDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
@@ -688,8 +689,23 @@ class Banner(QFrame):
         self.icon.setPixmap(pm)
 
 
+DETECT_DIR_NAME = "檢測數據"  # 家目錄下供隨身碟掛載的固定資料夾名稱（EXP-06）
+
+
+def detect_data_dir() -> Path:
+    """取出測試數據的預設資料夾（EXP-06）：插入隨身碟時由系統掛載於家目錄下的「檢測數據」，
+    偵測到該資料夾為掛載點時用它；未插入（非掛載點或不存在）時用家目錄。"""
+    d = Path.home() / DETECT_DIR_NAME
+    try:
+        if d.is_dir() and os.path.ismount(d):
+            return d
+    except OSError:  # 掛載點無法存取（例如隨身碟正被拔除）時退回家目錄
+        pass
+    return Path.home()
+
+
 class ExportDialog(QDialog):
-    """取出測試數據（5.8、EXP-01～EXP-04）：選日期、檔名可改、可換資料夾；存好後顯示完整路徑。"""
+    """取出測試數據（5.8、EXP-01～EXP-04、EXP-06）：選日期、檔名可改、可換資料夾；存好後顯示完整路徑。"""
 
     BAD_CHARS = set('/\\:*?"<>|')  # 隨身碟（FAT／exFAT）不允許的字元
 
@@ -697,9 +713,8 @@ class ExportDialog(QDialog):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.sink = sink
         self.main = parent  # 顯示時會被移到遮罩層下，parent() 不再是主畫面
-        self.prefs = QSettings("flatness", "flatness")
-        folder = str(self.prefs.value("export_dir", "") or "")
-        self.folder = Path(folder) if folder and Path(folder).is_dir() else Path.home()  # 上次的隨身碟已拔除時用家目錄
+        # EXP-06：預設依隨身碟狀態決定（插入→家目錄下的「檢測數據」掛載點；未插入→家目錄），不沿用上次位置
+        self.folder = detect_data_dir()
         self.saved_path: Path | None = None
         self._confirm: Path | None = None  # 同名檔案已存在：再按一次才覆蓋
         self.setObjectName("export")
@@ -830,7 +845,6 @@ class ExportDialog(QDialog):
         self._confirm = None
         self.save.setText("儲存")
         self.saved_path = path
-        self.prefs.setValue("export_dir", str(self.folder))  # EXP-02：下次預設為這次的資料夾
         self.info.setText(f"<b>已儲存 {n} 筆</b><br>{html.escape(str(path))}")
         self.open_folder.show()
         if self.main is not None:
