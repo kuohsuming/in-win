@@ -825,7 +825,7 @@ class SettingsDialogTest(UiBase):
 
 
 class ScreenFitTest(UiBase):
-    """UI-11：主畫面依螢幕自動縮放，至少 4 排不需捲動即可看到全部探頭。"""
+    """UI-11（2026-11-23 PO 完整優先）：主畫面依螢幕自動縮放，所有排不需捲動即可看到全部探頭。"""
 
     def window(self, n, probes=4, size=(1920, 1080)):
         from helpers import dl
@@ -877,7 +877,7 @@ class ScreenFitTest(UiBase):
                  dict(word="設備異常", sub="ERROR", icon="err"), dict(word="待放置"),
                  dict(word="偵測設備中", word_px=84, icon="detect"), dict(word="3", countdown=True)]
         from flatness.ui.main_window import MainWindow
-        k_min = 0.4 + 0.6 * MainWindow.SCALE_MIN  # 橫幅最小比例（_apply_scale）
+        k_min = 0.4 + 0.6 * MainWindow.BANNER_K_MIN  # 橫幅最小比例（_apply_scale；橫幅不隨排縮到太小）
         for k in (1.0, 0.85, k_min):
             b.set_scale(k)
             for c in cases:
@@ -898,9 +898,11 @@ class ScreenFitTest(UiBase):
         self.assertEqual(win.rows_area.verticalScrollBar().maximum(), 0)  # 不需捲動
         self.assertLessEqual(self.bottom_of(win, win.rows[3]), win.rows_area.viewport().height())
 
-    def test_eight_rows_show_at_least_four(self):
-        win = self.window(8, probes=6)
-        self.assertLessEqual(self.bottom_of(win, win.rows[3]), win.rows_area.viewport().height())
+    def test_all_rows_fit_no_scroll(self):  # UI-11（2026-11-23 PO 完整優先）：6 排 × 6 點（36 探頭）全部不捲動顯示
+        win = self.window(6, probes=6)
+        self.assertEqual(win.rows_area.verticalScrollBar().maximum(), 0)            # 不需捲動
+        self.assertLessEqual(self.bottom_of(win, win.rows[-1]), win.rows_area.viewport().height())  # 最後一排也看得到
+        self.assertLess(win.scale_k, 0.3)                                          # 排多時明顯縮小以容納全部（字可小於 12px）
 
     def test_few_rows_stay_full_size_and_scale_with_window(self):
         win = self.window(2)
@@ -909,7 +911,7 @@ class ScreenFitTest(UiBase):
         self.assertGreater(win.scale_k, k_big)                            # 排少時方塊較大
         win4.resize(2560, 1440)
         pump(self.app, 0.1)
-        self.assertGreater(win4.scale_k, k_big)                           # 畫面變大，方塊跟著放大（UI-11；1080p 下 4 排已在縮放下限 0.45）
+        self.assertGreater(win4.scale_k, k_big)                           # 畫面變大，方塊跟著放大（UI-11）
 
     def test_tile_height_same_for_every_result(self):  # 結果改變時排不跳動
         from flatness.measure import ERR, HI, OK

@@ -120,7 +120,7 @@ class ScaleBar(QWidget):
 
     def set_scale(self, k: float):
         self.k = k
-        self.setFixedHeight(max(24, round(56 * k)))   # 上標校正值（放大）、下標上下限（對齊綠色區間左右邊緣）（JDG-07）
+        self.setFixedHeight(max(3, round(56 * k)))    # 上標校正值（放大）、下標上下限（對齊綠色區間左右邊緣）（JDG-07）；UI-11 完整優先，下限放寬
         self.update()
 
     def set(self, value, std, color):
@@ -144,8 +144,8 @@ class ScaleBar(QWidget):
         p.drawRoundedRect(QRectF(w * 0.2, 27 * k, w * 0.6, 14 * k), 2, 2)  # 允收區間（中間 60%）
         p.setBrush(QColor(C["ink-2"]))
         p.drawRect(QRectF(w * 0.5 - 1, 24 * k, 2, 20 * k))                 # 標準值線（50%）
-        lbl_px = max(9, round(12 * k))
-        val_px = max(12, round(16 * k))     # 校正值字體放大（原 12 → 16，JDG-07）
+        lbl_px = max(1, round(12 * k))
+        val_px = max(1, round(16 * k))      # 校正值字體放大（原 12 → 16，JDG-07）；UI-11 完整優先，下限放寬
         if self.value is not None and self.std is not None:   # 三角指標（依校正值定位）＋上方標校正值
             span = (self.std.upper - self.std.lower) / 0.6
             start = self.std.lower - span * 0.2
@@ -255,8 +255,8 @@ class ProbeTile(QFrame):
         return max(1, round(v * self.k))
 
     def _fpx(self, v: float) -> int:
-        """字級：縮放後不小於 12px，維持可讀（UI-11）。"""
-        return max(12, round(v * self.k))
+        """字級：隨縮放比例等比縮小（UI-11，2026-11-23 PO：完整顯示優先，排多／螢幕小時字可小於 12px）；保留 1px 下限避免為 0。"""
+        return max(1, round(v * self.k))
 
     def set_scale(self, k: float):
         """依縮放比例設定字級、間距與刻度條（UI-11）；目前的顯示內容以同樣參數重畫。"""
@@ -475,8 +475,8 @@ class PositionRow(QFrame):
         self._lay.setContentsMargins(m, m, m, m)
         self._lay.setSpacing(px(12))
         self._left.setFixedWidth(max(84, px(110)))
-        self.name.setFont(text_font(max(14, px(26)), 900) if not self.unassigned else text_font(max(12, px(17)), 900))
-        self.unit_text.setFont(text_font(max(11, px(12))))
+        self.name.setFont(text_font(max(1, px(26)), 900) if not self.unassigned else text_font(max(1, px(17)), 900))
+        self.unit_text.setFont(text_font(max(1, px(12))))
         self._grid.setSpacing(px(10))
         for t in self.tiles:
             t.set_scale(k)
@@ -931,9 +931,10 @@ class MainWindow(QMainWindow):
             self.backdrop.cover()
         self._fit_later()
 
-    # 依螢幕自動縮放（UI-11）：至少 4 排（設備少於 4 排時為全部）不捲動即可看到全部探頭
-    MIN_VISIBLE_ROWS = 4
-    SCALE_MIN = 0.45
+    # 依螢幕自動縮放（UI-11，2026-11-23 PO：完整顯示優先）：縮到「所有排」都不捲動即可看到全部探頭；
+    # 排多／螢幕小時字可小於 12px（_fpx 下限放寬）。僅連 SCALE_MIN 都放不下的極端情況才可能出現捲動。
+    SCALE_MIN = 0.05
+    BANNER_K_MIN = 0.45   # 橫幅（主要結果，大字「合格／不合格」）不隨探頭排縮到太小，維持可讀、不重疊
 
     def eventFilter(self, obj, e):
         if obj is self.rows_area and e.type() == QEvent.Resize and not getattr(self, "_fitting", False):
@@ -947,7 +948,7 @@ class MainWindow(QMainWindow):
 
     def _apply_scale(self, k: float):
         self.scale_k = k
-        self.banner.set_scale(min(1.0, 0.4 + 0.6 * k))  # 橫幅是主要結果，縮得比排少
+        self.banner.set_scale(min(1.0, 0.4 + 0.6 * max(k, self.BANNER_K_MIN)))  # 橫幅是主要結果，有自己的下限、不隨排縮到重疊
         for r in self.rows:
             r.set_scale(k)
         # 字型與樣式表的變更以事件延後套用：先處理完各排自己的，再量排高
@@ -965,7 +966,7 @@ class MainWindow(QMainWindow):
         self.body_lay.activate()
 
     def fit_to_screen(self):
-        """選擇最大的縮放比例，使全部的排（多於 4 排時至少前 4 排）與橫幅在畫面內，不需捲動。"""
+        """選擇最大的縮放比例，使全部的排與橫幅都在畫面內、不需捲動（UI-11 完整顯示優先）。"""
         self._fit_pending = False
         self._fitting = True
         try:
@@ -987,20 +988,17 @@ class MainWindow(QMainWindow):
             wide = all(r.min_width <= min(r.contentsRect().width(), avail_w) for r in self.rows)
             return h <= self.rows_area.height() and wide
 
-        n = len(self.rows)
-        counts = [n] if n <= self.MIN_VISIBLE_ROWS else [n, self.MIN_VISIBLE_ROWS]
-        for count in counts:
-            if fits(1.0, count):
-                return
-            if not fits(self.SCALE_MIN, count):
-                continue
-            lo, hi = self.SCALE_MIN, 1.0          # 二分搜尋最大的可容納比例
+        n = len(self.rows)                        # 完整顯示：縮到全部 n 排都放得下（UI-11）
+        if fits(1.0, n):
+            return
+        if fits(self.SCALE_MIN, n):
+            lo, hi = self.SCALE_MIN, 1.0          # 二分搜尋能容納全部排的最大比例
             while hi - lo > 0.01:
                 mid = (lo + hi) / 2
-                lo, hi = (mid, hi) if fits(mid, count) else (lo, mid)
+                lo, hi = (mid, hi) if fits(mid, n) else (lo, mid)
             self._apply_scale(int(lo * 1000) / 1000)  # 無條件捨去：四捨五入可能超過可容納的比例
             return
-        self._apply_scale(self.SCALE_MIN)
+        self._apply_scale(self.SCALE_MIN)         # 極端：連最小比例都放不下 → 用最小比例（僅此情況可能捲動）
 
     def _topbar(self) -> QWidget:
         bar = QFrame()
