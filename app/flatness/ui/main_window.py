@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import getpass
 import html
 import logging
 import os
@@ -689,17 +690,22 @@ class Banner(QFrame):
         self.icon.setPixmap(pm)
 
 
-DETECT_DIR_NAME = "檢測數據"  # 家目錄下供隨身碟掛載的固定資料夾名稱（EXP-06）
+MEDIA_ROOT = Path("/media")  # 系統（udisks）掛載可移除裝置的根目錄（EXP-06）
 
 
 def detect_data_dir() -> Path:
-    """取出測試數據的預設資料夾（EXP-06）：插入隨身碟時由系統掛載於家目錄下的「檢測數據」，
-    偵測到該資料夾為掛載點時用它；未插入（非掛載點或不存在）時用家目錄。"""
-    d = Path.home() / DETECT_DIR_NAME
+    """取出測試數據的預設資料夾（EXP-06）：系統（udisks）會把插入的隨身碟掛載於 /media/<使用者> 下。
+    該處真的有掛載就用它（存檔即存進隨身碟，且桌面「退出」鍵可正常安全退出）；沒有就用家目錄。"""
     try:
-        if d.is_dir() and os.path.ismount(d):
-            return d
-    except OSError:  # 掛載點無法存取（例如隨身碟正被拔除）時退回家目錄
+        media = MEDIA_ROOT / getpass.getuser()
+        if media.is_dir():
+            for sub in sorted(media.iterdir()):
+                try:
+                    if os.path.ismount(sub):
+                        return sub
+                except OSError:  # 某個掛載點正被拔除、無法存取 → 跳過
+                    continue
+    except OSError:
         pass
     return Path.home()
 

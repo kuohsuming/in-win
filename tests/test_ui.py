@@ -1423,21 +1423,27 @@ class MainWindowTest(UiBase):
             self.assertFalse(dlg.save.isEnabled())
             self.assertIn("資料夾不存在", dlg.info.text())
 
-    def test_detect_data_dir_follows_usb(self):  # EXP-06：匯出預設資料夾依隨身碟掛載狀態
+    def test_detect_data_dir_follows_usb(self):  # EXP-06：匯出預設資料夾依 /media 下的隨身碟掛載
         from unittest import mock
         from flatness.ui import main_window as mw
-        with tempfile.TemporaryDirectory() as home:
-            home_p = Path(home)
-            detect = home_p / mw.DETECT_DIR_NAME
-            detect.mkdir()
-            with mock.patch.object(mw.Path, "home", return_value=home_p):
-                with mock.patch.object(mw.os.path, "ismount", return_value=True):
-                    self.assertEqual(mw.detect_data_dir(), detect)               # 隨身碟已掛載 → 檢測數據
+        with tempfile.TemporaryDirectory() as root:
+            root_p = Path(root)
+            home_p = root_p / "home"; home_p.mkdir()
+            media = root_p / "media" / "tester"; media.mkdir(parents=True)
+            usb = media / "MYUSB"; usb.mkdir()
+            with mock.patch.object(mw, "MEDIA_ROOT", root_p / "media"), \
+                    mock.patch.object(mw.getpass, "getuser", return_value="tester"), \
+                    mock.patch.object(mw.Path, "home", return_value=home_p):
+                # /media/tester/MYUSB 是掛載點 → 用它
+                with mock.patch.object(mw.os.path, "ismount", side_effect=lambda p: str(p) == str(usb)):
+                    self.assertEqual(mw.detect_data_dir(), usb)
+                # 沒有任何掛載 → 家目錄
                 with mock.patch.object(mw.os.path, "ismount", return_value=False):
-                    self.assertEqual(mw.detect_data_dir(), home_p)               # 未插入（非掛載點）→ 家目錄
-                detect.rmdir()
-                with mock.patch.object(mw.os.path, "ismount", return_value=True):
-                    self.assertEqual(mw.detect_data_dir(), home_p)               # 檢測數據 不存在 → 家目錄
+                    self.assertEqual(mw.detect_data_dir(), home_p)
+                # /media/tester 不存在（整個資料夾沒建）→ 家目錄
+                with mock.patch.object(mw, "MEDIA_ROOT", root_p / "nomedia"), \
+                        mock.patch.object(mw.os.path, "ismount", return_value=True):
+                    self.assertEqual(mw.detect_data_dir(), home_p)
 
     def test_first_next_writes_nothing(self):  # MEA-02
         self.win.detect()
