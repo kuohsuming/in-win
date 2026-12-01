@@ -1100,36 +1100,35 @@ class MainWindowTest(UiBase):
         p = next(p for p in w.result.points if p.key == "row-3" and p.probe_id == 2)
         self.assertEqual((p.pos_row, p.pos_point, p.row_name), (3, 2, "後排"))   # POS-08：保存當時的位置
 
-    def test_best_point_correction_judges_relative(self):  # JDG-07：相對最佳點修正後判定
+    def test_step3_compensation_judges_relative(self):  # JDG-07（2026-12-02）：Step3＝max−讀值 補償後判定
         from flatness import measure
         self.positioned()
         w = self.win
         w.detect()
         self.wait_state("idle")
         pts = [(d["key"], p["id"]) for d in w.devices for p in d["probes"]]
-        defect = pts[5]
-        # 整片同墊高 +5.00，一處 +5.30；最佳點 +5.00，缺陷點修正後 +0.30 偏高、其餘修正為 0 合格
-        readings = [measure.ProbeReading(k, pid, 5.30 if (k, pid) == defect else 5.00, "")
+        low = pts[5]
+        # 整片讀值 5.00，一處低 0.30（4.70）；hi＝max＝5.00 → Step3：5.00 點＝0（合格）、4.70 點＝0.30 > 上限 0.2 → 偏高
+        readings = [measure.ProbeReading(k, pid, 4.70 if (k, pid) == low else 5.00, "")
                     for k, pid in pts]
         w.show_result(readings)
         res = {(p.key, p.probe_id): p for p in w.result.points}
         self.assertEqual(w.result.judgment, "FAIL")
-        self.assertEqual(res[defect].state, "hi")
-        self.assertEqual(res[defect].value, 5.30)                 # 紀錄/DB 仍為原始讀值（不受首頁顯示影響）
-        self.assertEqual(res[defect].best_offset, 5.00)          # 量測當時的最佳點
-        self.assertTrue(all(p.state == "ok" for k, p in res.items() if k != defect))
-        # JDG-07：刻度指標用修正值定位（相對最佳點）；最佳點落在中線、合格點落在區間內
-        self.assertAlmostEqual(w.tiles[defect].scale.value, 5.30 - 5.00)   # 偏高點 → 修正值 0.3
-        a_good = next(kp for kp in res if kp != defect)                    # 任一合格點（讀值 5.00 = 最佳點）
-        self.assertEqual(w.tiles[a_good].scale.value, 0.0)                 # 最佳點 → 修正值 0
+        self.assertEqual(res[low].state, "hi")                    # Step3 0.30 > 上限 0.2 → 偏高
+        self.assertEqual(res[low].value, 4.70)                    # 紀錄/DB 仍為原始讀值
+        self.assertEqual(res[low].best_offset, 5.00)             # 量測當時整片最高讀值 hi（Step3 參考點）
+        self.assertTrue(all(p.state == "ok" for k, p in res.items() if k != low))  # 5.00 點 Step3＝0 → 合格
+        # JDG-07：刻度指標、大字、判定皆用 Step3（統一）；最高點 Step3＝0、偏高點 Step3＝0.30
+        a_good = next(kp for kp in res if kp != low)                       # 任一合格點（讀值 5.00 ＝ 最高點）
+        self.assertAlmostEqual(w.tiles[a_good].scale.value, 0.0)          # 最高點 → Step3 0
+        self.assertAlmostEqual(w.tiles[low].scale.value, 0.30)           # 4.70 → 5.00−4.70 ＝ 0.30
         for kp, t in w.tiles.items():
             if res[kp].state == "ok":
-                lo, hi = t.std.lower, t.std.upper
-                self.assertTrue(lo <= t.scale.value <= hi)                 # 合格 → 指標在上下限內
-        # 首頁大字＝max(本次讀值) − 該點讀值（與 3D 相對高度同定義）；缺陷點讀值 5.30 最大 → 顯示 0.000
+                self.assertTrue(t.std.lower <= t.scale.value <= t.std.upper)  # 合格 → 指標在上下限內
+        # 大字測量值＝Step3（＝max−讀值），與刻度同值
         from flatness.ui.main_window import f3
-        self.assertTrue(w.tiles[defect].m.text().startswith(f3(0.0)))     # 讀值最大 → 0.000
-        self.assertTrue(w.tiles[a_good].m.text().startswith(f3(0.30)))    # 5.00 → 5.30−5.00 = 0.300
+        self.assertTrue(w.tiles[a_good].m.text().startswith(f3(0.0)))     # 最高點 → 0.000
+        self.assertTrue(w.tiles[low].m.text().startswith(f3(0.30)))      # 5.00−4.70 ＝ 0.300
 
     def test_tile_sub_uses_device_number(self):  # POS-06：方塊小字「第 N 台 名稱」，與設定頁一致
         from flatness.ui.main_window import ProbeTile

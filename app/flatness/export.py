@@ -95,29 +95,29 @@ def write_xlsx(path, records: list[dict], day: date) -> int:
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "B2"
 
-    st = wb.create_sheet("當日標準值")
-    st.append(["第幾台", "探頭 ID", "量測點", "位置", "標準值", "下限", "上限", "開始使用時間"])
+    st = wb.create_sheet("當日允收標準")  # JDG-07（2026-12-02）：改以 Step3 判定，移除「標準值」欄，只列各點上下限
+    st.append(["第幾台", "探頭 ID", "量測點", "位置", "下限", "上限", "開始使用時間"])
     for k in cols:
         seen = []
         for r in records:
             p = next((x for x in r["points"] if (x["device_key"], x["probe_id"]) == k), None)
             if p is None or p["standard_value"] is None:
                 continue
-            std = tuple(float(p[f]) for f in ("standard_value", "lower_limit", "upper_limit"))
+            std = tuple(float(p[f]) for f in ("lower_limit", "upper_limit"))
             if not seen or seen[-1][0] != std:
                 seen.append((std, r["head"]["measured_at"]))
         at = f"第 {where(k)[0]} 排第 {where(k)[1]} 點" if where(k) else positions.UNSET
         if not seen:
-            st.append([row_label(k[0]), k[1], names[k], at, "未設定", None, None, None])
+            st.append([row_label(k[0]), k[1], names[k], at, "未設定", None, None])
         for std, since in seen:
             st.append([row_label(k[0]), k[1], names[k], at, *std, since])
             n = st.max_row
-            for i in (5, 6, 7):
+            for i in (5, 6):
                 st.cell(n, i).number_format = "0.000"
-            st.cell(n, 8).number_format = "yyyy-mm-dd hh:mm:ss"
+            st.cell(n, 7).number_format = "yyyy-mm-dd hh:mm:ss"
     for c in st[1]:
         c.font = bold
-    for i, w in enumerate([10, 8, 24, 16, 10, 10, 10, 21], start=1):
+    for i, w in enumerate([10, 8, 24, 16, 10, 10, 21], start=1):
         st.column_dimensions[get_column_letter(i)].width = w
 
     path = Path(path)

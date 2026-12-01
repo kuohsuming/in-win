@@ -58,7 +58,7 @@ class PointResult:
     raw: str = ""
     error: str | None = None
     zero_offset: float | None = None  # 量測當時的歸零基準（CAL-09）
-    best_offset: float | None = None  # 量測當時整片的最佳點讀值（JDG-07）；非判定點為 None
+    best_offset: float | None = None  # 量測當時整片最高讀值 hi（Step3 參考點，Step3＝hi−讀值，JDG-07）；非判定點為 None
     pos_row: int | None = None        # 量測當時的位置（POS-08）；未定為 None
     pos_point: int | None = None
     row_name: str | None = None
@@ -205,23 +205,20 @@ class ProbeTile(QFrame):
         top.addWidget(self.badge_text)
         lay.addLayout(top)
 
-        # 測量值在左（大字）、標準值與允收在右，兩列高度即可（UI-11：讓 4 排以上放得下）
+        # 測量值在左（大字）、允收在右；移除「標準值」（JDG-07，2026-12-02 改以 Step3 判定、不再顯示標準值）
         grid = self._grid = QGridLayout()
         self._keys = []
-        for k in ("測量值", "標準值", "允收"):
+        for k in ("測量值", "允收"):
             lb = QLabel(k)
             lb.setStyleSheet(f"color:{C['ink-2']}")
             self._keys.append(lb)
         self.m = QLabel("—")
         self.m.setTextFormat(Qt.RichText)
-        self.s = QLabel(f3(std.nominal) if std else "—")
         self.rg = QLabel(f"{f3(std.lower)} ～ {f3(std.upper)}" if std else "未設定")
         grid.addWidget(self._keys[0], 0, 0, 2, 1, Qt.AlignLeft | Qt.AlignVCenter)
         grid.addWidget(self.m, 0, 1, 2, 1, Qt.AlignLeft | Qt.AlignVCenter)
         grid.addWidget(self._keys[1], 0, 2, Qt.AlignRight | Qt.AlignBaseline)
-        grid.addWidget(self.s, 0, 3, Qt.AlignLeft | Qt.AlignBaseline)
-        grid.addWidget(self._keys[2], 1, 2, Qt.AlignRight | Qt.AlignBaseline)
-        grid.addWidget(self.rg, 1, 3, Qt.AlignLeft | Qt.AlignBaseline)
+        grid.addWidget(self.rg, 0, 3, Qt.AlignLeft | Qt.AlignBaseline)
         self.rg.setStyleSheet(f"color:{C['ink-2']}")
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
@@ -274,7 +271,6 @@ class ProbeTile(QFrame):
         self.badge_text.setFont(text_font(self._fpx(22), 900))
         for lb in self._keys:
             lb.setFont(text_font(self._fpx(15)))
-        self.s.setFont(num_font(self._fpx(22)))
         self.rg.setFont(num_font(self._fpx(18)))
         self.note.setFont(text_font(self._fpx(18), 700))
         self.dev_text.setFont(text_font(self._fpx(14)))
@@ -328,7 +324,7 @@ class ProbeTile(QFrame):
         self.fade(False)
 
     def set_result(self, state, value=None, note="", device_text="設備正常", device_error=False, scale_value=None):
-        # JDG-07：大字測量值仍為原始讀值（方案 A）；刻度指標用修正值 scale_value（相對上下限定位），省略時用 value
+        # JDG-07（2026-12-02）：大字測量值與刻度指標皆為 Step3 補償值（value＝scale_value＝max−讀值）；判定、紀錄見呼叫處
         self._last = (self.set_result, (state, value, note, device_text, device_error), {"scale_value": scale_value})
         self.state = state
         color = C["go"] if state == OK else C["ng"]
@@ -370,7 +366,6 @@ class ProbeTile(QFrame):
         self.m.setFont(text_font(self._fpx(26), 900))
         self.m.setText("維修中")
         self.m.setStyleSheet(f"color:{C['ink-2']}")
-        self.s.setText("—")
         self.rg.setText("—")  # 維修中不判定：不顯示「未設定」，以免看成異常
         self.scale.hide()
         self.note.hide()
@@ -1562,8 +1557,7 @@ class MainWindow(QMainWindow):
                 r = by.get((d["key"], p["id"]))
                 if r is not None and r.value is not None and not r.error and sd.get(p["id"]) is not None:
                     cand.append((r.value, d["key"], p["id"]))
-        best = measure.best_offset([v for v, _k, _p in cand])
-        hi = max((v for v, _k, _p in cand), default=0.0)   # 本次所有有效讀值的最大值：首頁大字＝max−讀值，與 3D 相對高度同定義（僅顯示，不改判定/紀錄/3D/Excel/DB）
+        hi = max((v for v, _k, _p in cand), default=0.0)   # 本次所有有效讀值的最大值；Step3 補償值＝hi−讀值（JDG-07，最高點為 0）
         for d in self.devices:
             missing = 0
             probes = {p["id"]: p for p in d["probes"]}
@@ -1600,18 +1594,17 @@ class MainWindow(QMainWindow):
                     missing += 1
                     n_err += 1
                 else:
-                    corrected = measure.correct(r.value, best)  # JDG-07：相對最佳點修正後再判定
-                    state = measure.judge(corrected, s)
-                    note = (f"超出上限 {f3(corrected - s.upper)}" if state == HI else
-                            f"低於下限 {f3(s.lower - corrected)}" if state == LO else "")
-                    # 首頁大字測量值＝本次最大讀值 − 讀值（與 3D 相對高度同定義，讀值最大的片顯示 0）；刻度仍用修正值、判定/紀錄用原始值
-                    tile.set_result(state, hi - r.value, note, scale_value=corrected)
+                    step3 = hi - r.value  # JDG-07：Step3 補償值＝max(有效讀值) − 該點讀值（最高點為 0、其餘為正）
+                    state = measure.judge(step3, s)  # 判定、大字、刻度、註記皆用 Step3（三者統一）；紀錄仍存原始讀值
+                    note = (f"超出上限 {f3(step3 - s.upper)}" if state == HI else
+                            f"低於下限 {f3(s.lower - step3)}" if state == LO else "")
+                    tile.set_result(state, step3, note, scale_value=step3)
                     if state != OK:
                         outs.append(f"{who}{WORD[state]}")
                 where = self.point_pos.get((d["key"], pid))
                 points.append(PointResult(d["key"], pid, d["name"], desc, mac.get(d["key"], ""), state,
                                           r.value, s, r.raw, r.error or ("未設定允收標準" if s is None else None),
-                                          r.offset, best if state in (OK, HI, LO) else None,
+                                          r.offset, hi if state in (OK, HI, LO) else None,
                                           where[0] if where else None, where[1] if where else None,
                                           self.names.row(where[0]) if where else None))
             if missing:
