@@ -60,5 +60,26 @@ class CorrectedJudgeTest(unittest.TestCase):
         self.assertEqual(verdict, "pass")
 
 
+class DemoPassTest(unittest.TestCase):
+    """示範模式 force="pass" 產生的片子必須真的判定合格（JDG-07 看整片跨距，非單點偏差）。"""
+
+    def _defn(self, npts=12):
+        probes = [{"id": i, "description": f"p{i}", "enabled": True,
+                   "row": (i - 1) // 4 + 1, "point": (i - 1) % 4 + 1} for i in range(1, npts + 1)]
+        return {"version": 1, "dl_en1": [{"key": "row-1", "ipv4": "192.168.10.11", "probes": probes}]}
+
+    def test_forced_pass_always_passes(self):
+        defn = self._defn()
+        std = {"row-1": {p["id"]: Standard(0.0, -0.2, 0.2) for p in defn["dl_en1"][0]["probes"]}}
+        for seed in range(30):                       # 多個亂數種子：不可有任何一片被判 fail
+            s = measure.DemoStation(defn, std, seed=seed, delay=0)
+            s.force = "pass"
+            out = s.read()
+            vals = [r.value for r in out if r.value is not None]
+            best = measure.best_offset(vals)
+            states = [measure.judge(measure.correct(v, best), std["row-1"][1]) for v in vals]
+            self.assertEqual(set(states), {measure.OK}, f"seed={seed} 跨距 {max(vals) - min(vals):.4f}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -567,6 +567,8 @@ class SettingsDialog(QDialog):
             pt.horizontalHeader().setSectionResizeMode(col, QHeaderView.Fixed)
             pt.setColumnWidth(col, width)
         pt.horizontalHeader().setSectionResizeMode(P_DESC, QHeaderView.Stretch)
+        # 「位置名稱」是伸縮欄：面板窄時會被其餘固定欄擠到標題看不清（曾被壓成「置名」），給個下限
+        pt.horizontalHeader().setMinimumSectionSize(88)
         pt.itemChanged.connect(self._on_item_changed)
         pt.itemSelectionChanged.connect(self._update_probe_buttons)
         pb.addWidget(pt)

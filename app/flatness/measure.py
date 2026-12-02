@@ -183,6 +183,19 @@ class DemoStation:
                 k = max(-0.9, min(0.9, k))  # 只有那一處不合格
             v = nominal + k * half
             out.append(ProbeReading(key, pid, round(v, 4), f"{round(v * 10000):+010d}"))
+        if mode == "pass":
+            # JDG-07：判定相對最佳點（補償值＝讀值−最佳點），所以「整片跨距」才決定合格與否——
+            # 單點各自夾在上下限內並不保證合格（例如 −0.18 與 +0.18 兩點，補償後相差 0.36 > 上限）。
+            vals = [r.value for r in out if r.value is not None]
+            spread = (max(vals) - min(vals)) if len(vals) > 1 else 0.0
+            lims = [min(s.upper, -s.lower) for ps in self.standards.values() for s in ps.values()]
+            room = 0.8 * min(lims) if lims else 0.0
+            if spread > room > 0:                       # 等比收斂到允收跨距內，維持原本的面形
+                mid, f = (max(vals) + min(vals)) / 2, room / spread
+                out = [r if r.value is None else
+                       ProbeReading(r.key, r.probe_id, round(mid + (r.value - mid) * f, 4),
+                                    f"{round((mid + (r.value - mid) * f) * 10000):+010d}")
+                       for r in out]
         if mode == "fail":  # JDG-07：判定改為相對最佳點，缺陷點須相對其餘點的最佳點明確超出上下限
             cstd = (self.standards.get(center[0]) or {}).get(center[1])
             clo, chi = (cstd.lower, cstd.upper) if cstd else (-0.05, 0.05)
