@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>允收料號（PNO）操作原型</title>
+<!-- UI 原型（討論用）：允收料號 PNO-01~05。沿用 board-station.html 的配色/字型。
+     目的：討論 PROPOSAL §5 的 5 個 UI 細節。此檔不是正式畫面，僅供對齊操作流程。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#dfe3e1; --panel:#f7f8f6; --panel-2:#eceeec; --ink:#1c2326; --ink-2:#56616a; --line:#c3c9c7;
+  --go:#1f8a4c; --go-soft:#dcefe3; --ng:#c8322b; --ng-soft:#f8dedb; --warn:#b87400; --warn-soft:#f6ead2; --stale:#8a9296; --focus:#1f5fbf;
+  --num:"Barlow Semi Condensed","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --txt:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  box-sizing:border-box;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#171c1f; --panel:#222a2e; --panel-2:#1c2327; --ink:#e7ecee; --ink-2:#9aa6ad; --line:#38434a;
+  --go:#3fbf74; --go-soft:#173a27; --ng:#ff6259; --ng-soft:#46201e; --warn:#f0a93a; --warn-soft:#3d3018; --stale:#7c878d; --focus:#6aa2ff;
+}}
+:root[data-theme="dark"]{
+  --bg:#171c1f; --panel:#222a2e; --panel-2:#1c2327; --ink:#e7ecee; --ink-2:#9aa6ad; --line:#38434a;
+  --go:#3fbf74; --go-soft:#173a27; --ng:#ff6259; --ng-soft:#46201e; --warn:#f0a93a; --warn-soft:#3d3018; --stale:#7c878d; --focus:#6aa2ff;
+}
+*,*::before,*::after{box-sizing:inherit}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--txt)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px 40px;display:grid;gap:14px}
+
+/* 樣本切換列（討論用，正式版不顯示） */
+.samples{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--panel);border:2px dashed var(--line);border-radius:6px;padding:10px 16px;font-size:15px;margin-top:12px}
+.samples b{margin-right:4px}
+.samples button{font-size:14px;padding:7px 13px;border-radius:4px;border:1px solid var(--line);background:var(--panel-2);color:var(--ink);cursor:pointer}
+.samples button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink);font-weight:700}
+.samples .hint{color:var(--ink-2);font-size:13px;flex-basis:100%}
+
+/* 主畫面頂端 banner（Q2：生效料號在主畫面的呈現） */
+.topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 16px}
+.topbar h1{margin:0;font-size:19px;margin-right:auto}
+.pnbadge{display:inline-flex;align-items:center;gap:8px;font-size:16px;font-weight:700;padding:7px 14px;border-radius:6px;background:var(--go-soft);color:var(--go);border:1.5px solid var(--go)}
+.pnbadge .lbl{font-size:12px;font-weight:500;color:var(--ink-2);opacity:.9}
+.pnbadge.manual{background:var(--panel-2);color:var(--ink-2);border-color:var(--line)}
+
+/* 設備設定對話框外框 */
+.ed{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ed-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel-2)}
+.ed-head h3{margin:0;font-size:17px}
+.ed-head .x{margin-left:auto;border:0;background:transparent;font-size:18px;cursor:pointer;color:var(--ink-2)}
+.ed-body{padding:14px 16px;display:grid;gap:12px}
+
+/* 模式切換列（Q1） */
+.modebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1.5px solid var(--ink-2);border-radius:7px;overflow:hidden}
+.seg button{border:0;background:var(--panel-2);color:var(--ink-2);padding:8px 16px;font-weight:700;cursor:pointer;font-size:15px}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+.iobtns{margin-left:auto;display:inline-flex;gap:8px}
+.iobtn{padding:8px 14px;border:1.5px solid var(--ink-2);border-radius:6px;background:var(--panel-2);cursor:pointer;font-weight:700;font-size:14px}
+/* 匯出/匯入對話框內元件 */
+.opt{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);margin-top:8px;cursor:pointer}
+.opt input{margin-top:3px}
+.opt .t{font-weight:700}.opt .d{font-size:12.5px;color:var(--ink-2)}
+.pickbar{display:flex;gap:8px;align-items:center;margin-top:10px}
+.pickbar .search{flex:1;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2)}
+.pickbar .mini{padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2);cursor:pointer;font-size:13px;white-space:nowrap}
+.pickbar .cnt{font-size:13px;color:var(--ink-2);white-space:nowrap}
+.checklist{margin-top:8px;max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.checklist label[hidden]{display:none!important}
+.checklist label{display:flex;align-items:center;gap:9px;padding:7px 11px;border-bottom:1px solid var(--line);font-size:14px}
+.checklist label:last-child{border-bottom:0}
+.sumline{margin:4px 0 2px;font-size:14px}
+.dup{color:var(--warn);font-weight:700}
+/* 中止告警：只列不支援的料號，可捲動 */
+.badlist{margin-top:10px;max-height:210px;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.badrow{display:flex;gap:12px;align-items:baseline;padding:7px 11px;border-bottom:1px solid var(--line);font-size:13.5px}
+.badrow:last-child{border-bottom:0}
+.badrow .pn{font-weight:700;min-width:64px;flex:none}
+.badrow .miss{color:var(--warn);font-family:var(--num)}
+.badrow .miss .lbl{color:var(--ink-2);font-family:var(--txt);font-size:12px;margin-right:4px}
+
+/* 料號選擇列（Q2） */
+.pnrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:10px 12px}
+.pnrow label{font-weight:700;font-size:15px}
+.pnrow select{padding:7px 10px;border:1px solid var(--line);border-radius:5px;background:var(--panel);min-width:150px}
+.pnrow .btn{padding:7px 14px;border:1.5px solid var(--ink-2);border-radius:6px;background:var(--panel);cursor:pointer;font-weight:700;font-size:14px}
+.pnrow .state{margin-left:auto;font-size:14px;color:var(--go);font-weight:700}
+.pnrow .state.warn{color:var(--warn)}
+
+/* 探頭清單（重現截圖） */
+.plist-cap{display:flex;align-items:flex-start;gap:12px;font-size:13px;color:var(--ink-2);line-height:1.45}
+.plist-cap .selfchk{margin-left:auto;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:var(--ink)}
+.plist-cap .selfchk input{width:16px;height:16px}
+table.pl{width:100%;border-collapse:collapse;font-size:14px}
+table.pl th,table.pl td{border:1px solid var(--line);padding:6px 8px;text-align:center;vertical-align:middle}
+table.pl th{background:var(--panel-2);font-weight:700;color:var(--ink-2);font-size:13px}
+table.pl td.name{text-align:left}
+table.pl input[type=checkbox]{width:17px;height:17px}
+table.pl input.lim{width:84px;padding:5px 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel);font-family:var(--num);text-align:right}
+table.pl input.nm{width:84px;padding:5px 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+table.pl select{padding:5px 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+table.pl .calbtn{padding:5px 12px;border:1px solid var(--ink-2);border-radius:5px;background:var(--panel-2);cursor:pointer;font-size:13px}
+table.pl .caltxt{color:var(--warn);font-size:13px;margin-right:6px}
+tr.off td{opacity:.5}
+tr.off td.enablecol{opacity:1}
+tr.pn-src td{background:var(--go-soft)}
+tr.pn-dis td{background:var(--panel-2)}
+.rowtag{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:3px;margin-left:6px;vertical-align:middle}
+.rowtag.src{background:var(--go);color:#fff}
+.rowtag.dis{background:var(--stale);color:#fff}
+
+/* 底部按鍵列 */
+.plfoot{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.plfoot button{padding:8px 14px;border:1.5px solid var(--ink-2);border-radius:6px;background:var(--panel-2);cursor:pointer;font-weight:700;font-size:14px}
+.plfoot button:disabled{opacity:.4;cursor:not-allowed}
+.plfoot .spacer{margin-left:auto}
+.plfoot button.primary{background:var(--go);color:#fff;border-color:var(--go)}
+.plfoot button.accent{background:var(--panel);border-color:var(--go);color:var(--go)}
+
+/* 告警 / 覆蓋 對話框 */
+.ovl{position:fixed;inset:0;background:rgba(0,0,0,.4);display:grid;place-items:center;padding:16px;z-index:9}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;max-width:460px;width:100%;padding:0;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.card h4{margin:0;padding:14px 18px;border-bottom:1px solid var(--line);font-size:16px;display:flex;align-items:center;gap:9px}
+.card.warn h4{background:var(--warn-soft);color:var(--warn)}
+.card .cbody{padding:16px 18px;font-size:14.5px;line-height:1.55}
+.card .poslist{margin:10px 0 2px;display:flex;flex-wrap:wrap;gap:6px}
+.card .poschip{background:var(--panel-2);border:1px solid var(--line);border-radius:5px;padding:3px 9px;font-size:13px;font-family:var(--num)}
+.card .poschip.miss{background:var(--warn-soft);border-color:var(--warn);color:var(--warn);font-weight:700}
+.card .cfoot{display:flex;gap:10px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line)}
+.card .cfoot button{padding:8px 16px;border:1.5px solid var(--ink-2);border-radius:6px;background:var(--panel-2);cursor:pointer;font-weight:700}
+.card .cfoot button.primary{background:var(--go);color:#fff;border-color:var(--go)}
+.card .cfoot button.danger{background:var(--ng);color:#fff;border-color:var(--ng)}
+.card input.pnname{width:100%;margin-top:10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;background:var(--panel-2)}
+
+.note{font-size:12.5px;color:var(--ink-2);line-height:1.5;background:var(--panel);border:1px dashed var(--line);border-radius:6px;padding:10px 14px}
+.note b{color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 18px;border-radius:7px;font-size:14px;opacity:0;transition:opacity .2s;z-index:20;pointer-events:none}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 討論用：狀態切換 -->
+  <div class="samples">
+    <b>原型狀態（討論用）</b>
+    <button type="button" data-state="manual" aria-pressed="true">① 手動設定</button>
+    <button type="button" data-state="pn-ok">② 料號設定・載入成功</button>
+    <button type="button" data-state="pn-warn">③ 料號設定・位置對不上（告警）</button>
+    <button type="button" data-state="saveas">④ 另存為料號（同名覆蓋）</button>
+    <button type="button" data-state="imp-bad">⑤ 匯入・位置不符（中止）</button>
+    <span class="hint">上方 banner＝主畫面頂端呈現生效料號；下方＝設備設定對話框。點按鍵看各狀態。</span>
+  </div>
+
+  <!-- Q2：主畫面頂端 banner -->
+  <div class="topbar">
+    <h1>表面平整檢查系統</h1>
+    <span class="pnbadge manual" id="banner"><span class="lbl">判定依據</span><span id="bannerTxt">手動設定</span></span>
+  </div>
+
+  <!-- 設備設定對話框（原型中以面板呈現） -->
+  <div class="ed">
+    <div class="ed-head"><h3>設備設定</h3><button class="x" type="button" title="關閉">✕</button></div>
+    <div class="ed-body">
+
+      <!-- Q1：模式切換 -->
+      <div class="modebar">
+        <div class="seg" id="seg" role="group" aria-label="判定依據模式">
+          <button type="button" data-mode="manual" aria-pressed="true">手動設定</button>
+          <button type="button" data-mode="pn" aria-pressed="false">料號設定</button>
+        </div>
+        <div class="iobtns">
+          <button type="button" class="iobtn" id="impBtn" title="從 USB 匯入料號（全部倒入、合併）">⭳ 匯入料號</button>
+          <button type="button" class="iobtn" id="expBtn" title="匯出料號到 USB">⭱ 匯出料號</button>
+        </div>
+      </div>
+
+      <!-- Q2：料號選擇列（僅料號模式顯示） -->
+      <div class="pnrow" id="pnrow" hidden>
+        <label for="pnsel">料號</label>
+        <select id="pnsel">
+          <option value="A板">A板</option>
+          <option value="B板">B板</option>
+          <option value="C板-五點">C板-五點</option>
+        </select>
+        <button class="btn" type="button" id="loadBtn">載入</button>
+        <span class="state" id="pnstate" hidden></span>
+      </div>
+
+      <!-- 探頭清單 -->
+      <div class="plist-cap">
+        <span>已安裝的探頭（探頭 ID 依放大器串接順序自動編號 1～N；第幾排、第幾點為探頭在板子下方的位置）</span>
+      </div>
+      <table class="pl" id="pl">
+        <thead><tr>
+          <th style="width:52px">啟用</th><th style="width:110px">位置名稱</th>
+          <th style="width:96px">第幾排</th><th style="width:96px">第幾點</th>
+          <th style="width:150px">校準</th><th style="width:100px">上限</th><th style="width:100px">下限</th>
+        </tr></thead>
+        <tbody id="plb"></tbody>
+      </table>
+
+      <!-- 底部按鍵（Q4：儲存 / 另存為料號） -->
+      <div class="plfoot">
+        <button type="button" id="addBtn">新增探頭</button>
+        <button type="button" id="delBtn" disabled>刪除探頭</button>
+        <span class="spacer"></span>
+        <button type="button" class="accent" id="saveAsBtn">另存為料號</button>
+        <button type="button" class="primary" id="saveBtn" hidden>儲存（回存料號）</button>
+        <button type="button" id="plateBtn">版面設定 ✎</button>
+      </div>
+
+      <div class="note" id="modeNote"></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>給你看的 5 個 UI 點（PROPOSAL §5）：</b>
+    ①模式切換放探頭清單上方、與「自己輸入上下限」同列；②料號下拉＋載入、主畫面頂端 badge；
+    ③位置對不上的告警列出料號全部位置、缺的紅底、可一鍵去手動設定；④「儲存」回存目前料號、「另存為料號」同名問覆蓋；
+    ⑤料號模式下校準/偵測欄仍取自實機（唯讀呈現，灰字）。有要改的直接跟我說。
+  </div>
+
+</div>
+
+<div id="overlayHost"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+// ---- 資料 ----
+const MACHINE = [ // 實機已設定的探頭（手動設定 / dl_en1_config）
+  {id:1,name:'左',   row:1,point:1,cal:'未校準',upper:0.2,lower:0.0,on:true},
+  {id:2,name:'左中', row:1,point:2,cal:'未校準',upper:0.2,lower:0.0,on:true},
+  {id:3,name:'右中', row:2,point:1,cal:'11/28 09:12（+0.0031）',upper:0.2,lower:0.0,on:true},
+  {id:4,name:'右',   row:2,point:2,cal:'未校準',upper:0.2,lower:0.0,on:true},
+];
+const PARTS = { // 料號表（part_tolerance）：位置(排,點)→上下限
+  'A板':      [{row:1,point:1,upper:0.3,lower:-0.1},{row:1,point:2,upper:0.2,lower:-0.2},{row:2,point:1,upper:0.2,lower:-0.2}],
+  'B板':      [{row:1,point:1,upper:0.5,lower:0.0},{row:1,point:2,upper:0.5,lower:0.0},{row:2,point:1,upper:0.5,lower:0.0},{row:2,point:2,upper:0.5,lower:0.0}],
+  'C板-五點': [{row:1,point:1,upper:0.2,lower:-0.2},{row:1,point:2,upper:0.2,lower:-0.2},{row:2,point:1,upper:0.2,lower:-0.2},{row:3,point:1,upper:0.2,lower:-0.2},{row:3,point:2,upper:0.2,lower:-0.2}],
+};
+// 多塞一些料號，示範數百筆時的排序＋捲動（位置皆在本機）
+for(let i=1;i<=18;i++){PARTS['型號-'+String(i).padStart(2,'0')]=[{row:1,point:1,upper:0.2,lower:-0.2},{row:1,point:2,upper:0.2,lower:-0.2}];}
+// 匯入示意檔：位置皆在本機 → 可匯入；FILE_BAD 含本機沒有的 排3 → 中止
+const FILE_MATCH={name:'料號_20261202.xlsx',parts:{
+  'A板':[{row:1,point:1,upper:0.3,lower:-0.1},{row:1,point:2,upper:0.2,lower:-0.2},{row:2,point:1,upper:0.2,lower:-0.2}],
+  'D板':[{row:1,point:1,upper:0.4,lower:0.0},{row:2,point:2,upper:0.4,lower:0.0}],
+  'E板':[{row:1,point:2,upper:0.1,lower:-0.1},{row:2,point:1,upper:0.1,lower:-0.1}] }};
+const FILE_BAD={name:'料號_外廠.xlsx',parts:{
+  'A板':[{row:1,point:1,upper:0.3,lower:-0.1}],
+  'F板':[{row:1,point:1,upper:0.2,lower:-0.2},{row:3,point:1,upper:0.2,lower:-0.2}] }};
+let mode='manual';        // 'manual' | 'pn'
+let activePart=null;      // 生效料號
+let rows=clone(MACHINE);  // 畫面目前列
+function clone(x){return JSON.parse(JSON.stringify(x))}
+function key(r){return r.row+'-'+r.point}
+function fmt(v){return (v>=0?'+':'')+v.toFixed(1)}
+
+// ---- render ----
+const plb=document.getElementById('plb');
+function render(){
+  plb.innerHTML='';
+  rows.forEach((r,i)=>{
+    const tr=document.createElement('tr');
+    if(!r.on) tr.classList.add('off');
+    if(r.pnsrc) tr.classList.add('pn-src');
+    if(r.pndis) tr.classList.add('pn-dis');
+    const roOpt=n=>Array.from({length:5},(_,k)=>`<option ${k+1===n?'selected':''}>${k+1}</option>`).join('');
+    const calRO = mode==='pn'; // 料號模式：校準欄取自實機、唯讀呈現
+    tr.innerHTML=`
+      <td class="enablecol"><input type="checkbox" ${r.on?'checked':''} data-i="${i}" data-f="on"></td>
+      <td class="name"><input class="nm" value="${r.name}" data-i="${i}" data-f="name">${r.pnsrc?'<span class="rowtag src">料號</span>':''}${r.pndis?'<span class="rowtag dis">停用</span>':''}</td>
+      <td><select data-i="${i}" data-f="row">${roOpt(r.row)}</select></td>
+      <td><select data-i="${i}" data-f="point">${roOpt(r.point)}</select></td>
+      <td><span class="caltxt">${r.cal.startsWith('未')?r.cal:''}</span><button class="calbtn" ${calRO?'disabled title="料號模式：校準屬實機，請在手動設定校準"':''}>校準</button>${!r.cal.startsWith('未')?'<div style="font-size:12px;color:var(--ink-2)">'+r.cal+'</div>':''}</td>
+      <td><input class="lim" value="${fmt(r.upper)}" data-i="${i}" data-f="upper"></td>
+      <td><input class="lim" value="${fmt(r.lower)}" data-i="${i}" data-f="lower"></td>`;
+    plb.appendChild(tr);
+  });
+  // banner
+  const b=document.getElementById('banner'),bt=document.getElementById('bannerTxt');
+  if(mode==='pn'&&activePart){b.className='pnbadge';bt.textContent='料號：'+activePart;}
+  else{b.className='pnbadge manual';bt.textContent='手動設定';}
+  // 列控制
+  document.getElementById('pnrow').hidden = mode!=='pn';
+  document.getElementById('saveBtn').hidden = mode!=='pn';
+  document.querySelectorAll('#seg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.mode===mode));
+  document.getElementById('modeNote').innerHTML = mode==='pn'
+    ? '<b>料號設定模式</b>：上下限/啟用取自料號、可編輯；「儲存」回存目前料號、「另存為料號」存新料號（同名問覆蓋）。<b>只寫料號表，不寫回設備設定</b>。校準欄灰＝屬實機、唯讀。'
+    : '<b>手動設定模式</b>：維持現狀（JDG-06），上下限/啟用隨探頭存於 dl_en1_config。可用「另存為料號」把目前設定轉存成料號。';
+}
+
+// ---- 互動 ----
+plb.addEventListener('input',e=>{
+  const i=+e.target.dataset.i,f=e.target.dataset.f;if(i==null||!f)return;
+  if(f==='on')rows[i].on=e.target.checked;
+  else if(f==='upper'||f==='lower')rows[i][f]=parseFloat(e.target.value)||0;
+  else if(f==='row'||f==='point')rows[i][f]=+e.target.value;
+  else rows[i][f]=e.target.value;
+});
+document.querySelectorAll('#seg button').forEach(btn=>btn.addEventListener('click',()=>setMode(btn.dataset.mode)));
+function setMode(m){ if(m===mode)return; mode=m; if(m==='manual'){activePart=null;rows=clone(MACHINE);} render(); }
+
+document.getElementById('loadBtn').addEventListener('click',loadPart);
+document.getElementById('pnsel').addEventListener('change',()=>{document.getElementById('pnstate').hidden=true});
+function loadPart(){
+  const pn=document.getElementById('pnsel').value, def=PARTS[pn];
+  const machKeys=new Set(MACHINE.map(key));
+  const missing=def.filter(d=>!machKeys.has(key(d)));   // 料號裡實機沒有的位置
+  if(missing.length){ warnDialog(pn,def,missing); return; } // PNO-03b：有缺→告警、不生效
+  // PNO-03a：全對上→套用
+  const defMap=new Map(def.map(d=>[key(d),d]));
+  rows=clone(MACHINE).map(r=>{
+    const d=defMap.get(key(r));
+    if(d){r.upper=d.upper;r.lower=d.lower;r.on=true;r.pnsrc=true;r.pndis=false;}
+    else {r.on=false;r.pndis=true;r.pnsrc=false;}
+    return r;
+  });
+  activePart=pn;
+  const st=document.getElementById('pnstate');st.hidden=false;st.className='state';st.textContent='✓ 已載入，'+def.length+' 點對上';
+  render();toast('已載入料號「'+pn+'」');
+}
+
+// ---- 告警對話框（Q3，PNO-03b）----
+function warnDialog(pn,def,missing){
+  const missKeys=new Set(missing.map(key));
+  const chips=def.map(d=>`<span class="poschip ${missKeys.has(key(d))?'miss':''}">排${d.row}·點${d.point}${missKeys.has(key(d))?'（缺）':''}</span>`).join('');
+  overlay(`
+   <div class="card warn" role="alertdialog">
+     <h4>⚠ 料號位置與機台不符，未套用</h4>
+     <div class="cbody">
+       料號「<b>${pn}</b>」需要以下位置，但機台目前缺 <b>${missing.length}</b> 個（紅色）。請先在<b>手動設定</b>把機台探頭設到這些位置再載入。
+       <div class="poslist">${chips}</div>
+     </div>
+     <div class="cfoot">
+       <button type="button" data-x>關閉</button>
+       <button type="button" class="primary" data-x>去手動設定調整</button>
+     </div>
+   </div>`);
+}
+
+// ---- 另存為料號（Q4，PNO-04）----
+document.getElementById('saveAsBtn').addEventListener('click',()=>{
+  overlay(`
+   <div class="card" role="dialog">
+     <h4>另存為料號</h4>
+     <div class="cbody">把目前畫面上的設定存成料號：
+       <input class="pnname" id="newpn" value="A板" placeholder="輸入料號名稱">
+     </div>
+     <div class="cfoot">
+       <button type="button" data-x>取消</button>
+       <button type="button" class="primary" id="saveAsOk">儲存</button>
+     </div>
+   </div>`);
+  document.getElementById('saveAsOk').addEventListener('click',()=>{
+    const nm=document.getElementById('newpn').value.trim();if(!nm)return;
+    if(PARTS[nm]){ confirmOverwrite(nm); } else { closeOverlay();toast('已新增料號「'+nm+'」'); }
+  });
+});
+function confirmOverwrite(nm){
+  overlay(`
+   <div class="card warn" role="alertdialog">
+     <h4>⚠ 料號已存在</h4>
+     <div class="cbody">料號「<b>${nm}</b>」已存在，是否以目前設定<b>覆蓋</b>它？</div>
+     <div class="cfoot">
+       <button type="button" data-x>取消</button>
+       <button type="button" class="danger" data-x id="ow">覆蓋</button>
+     </div>
+   </div>`);
+  document.getElementById('ow').addEventListener('click',()=>toast('已覆蓋料號「'+nm+'」'));
+}
+// 儲存（回存目前料號）
+document.getElementById('saveBtn').addEventListener('click',()=>{ if(activePart)toast('已回存料號「'+activePart+'」（只寫料號表）'); else toast('尚未載入料號'); });
+
+// ---- 匯出料號（全部 / 指定）----
+document.getElementById('expBtn').addEventListener('click',()=>{
+  const names=Object.keys(PARTS).sort((a,b)=>a.localeCompare(b,'zh-Hant'));
+  overlay(`
+   <div class="card" role="dialog">
+     <h4>⭱ 匯出料號到 USB</h4>
+     <div class="cbody">
+       <label class="opt"><input type="radio" name="scope" value="all" checked>
+         <span><span class="t">全部料號</span><div class="d">匯出目前機台全部 ${names.length} 個料號</div></span></label>
+       <label class="opt"><input type="radio" name="scope" value="pick">
+         <span><span class="t">指定料號</span><div class="d">預設都不勾，只勾選要匯出的（料號多時用搜尋）</div></span></label>
+       <div id="expPick" hidden>
+         <div class="pickbar">
+           <input class="search" id="expSearch" placeholder="搜尋料號名稱…" autocomplete="off">
+           <button type="button" class="mini" id="expAll">全選</button>
+           <button type="button" class="mini" id="expNone">全不選</button>
+           <span class="cnt" id="expCnt">已選 0</span>
+         </div>
+         <div class="checklist" id="expList">
+           ${names.map(n=>`<label data-n="${n}"><input type="checkbox" value="${n}">${n}（${PARTS[n].length} 點）</label>`).join('')}
+         </div>
+       </div>
+       <div class="d" style="margin-top:10px;color:var(--ink-2)">檔案：料號_YYYYMMDD.xlsx（料號／第幾排／第幾點／上限／下限；不含校準）</div>
+     </div>
+     <div class="cfoot"><button type="button" data-x>取消</button><button type="button" class="primary" id="expOk">匯出到 USB</button></div>
+   </div>`);
+  const pick=document.getElementById('expPick'),list=document.getElementById('expList'),cnt=document.getElementById('expCnt');
+  const upd=()=>cnt.textContent='已選 '+list.querySelectorAll('input:checked').length;
+  host.querySelectorAll('input[name=scope]').forEach(r=>r.addEventListener('change',()=>{pick.hidden = host.querySelector('input[name=scope]:checked').value!=='pick';}));
+  list.addEventListener('change',upd);
+  document.getElementById('expSearch').addEventListener('input',e=>{const q=e.target.value.trim();list.querySelectorAll('label').forEach(l=>l.hidden = !!q && !l.dataset.n.includes(q));});
+  document.getElementById('expAll').addEventListener('click',()=>{list.querySelectorAll('label:not([hidden]) input').forEach(c=>c.checked=true);upd();});
+  document.getElementById('expNone').addEventListener('click',()=>{list.querySelectorAll('input').forEach(c=>c.checked=false);upd();});
+  document.getElementById('expOk').addEventListener('click',()=>{
+    const scope=host.querySelector('input[name=scope]:checked').value;
+    if(scope==='all'){closeOverlay();toast('已匯出全部 '+names.length+' 個料號到 USB');}
+    else{const sel=[...list.querySelectorAll('input:checked')].map(x=>x.value);
+      if(!sel.length){toast('請至少勾選一個料號（預設未勾）');return;}
+      closeOverlay();toast('已匯出 '+sel.length+' 個料號到 USB');}
+  });
+});
+
+// ---- 匯入料號（先與機台比對；不符中止，否則合併彙總覆蓋）----
+document.getElementById('impBtn').addEventListener('click',()=>doImport(FILE_MATCH));
+function posTxt(d){return '排'+d.row+'·點'+d.point}
+function doImport(file){
+  const machKeys=new Set(MACHINE.map(key));
+  // (2) 與機台現況比對（PNO-06）
+  const bad=Object.entries(file.parts)
+    .map(([n,def])=>({n,def,miss:def.filter(d=>!machKeys.has(key(d)))}))
+    .filter(x=>x.miss.length);
+  if(bad.length){ importBlock(file,bad,machKeys); return; }
+  // 通過 → 合併彙總
+  const names=Object.keys(file.parts).sort((a,b)=>a.localeCompare(b,'zh-Hant')), dup=names.filter(n=>PARTS[n]), neu=names.filter(n=>!PARTS[n]);
+  overlay(`
+   <div class="card" role="dialog">
+     <h4>⭳ 匯入料號（USB）</h4>
+     <div class="cbody">
+       <div class="sumline">檔案 <b>${file.name}</b> 含 <b>${names.length}</b> 個料號、全部倒入（不可挑選），位置皆與機台相符。</div>
+       <div class="sumline" style="margin-top:8px"><span class="dup">${dup.length} 個已存在</span>、${neu.length} 個為新。已存在的要如何處理？</div>
+       ${dup.length?`<div class="d" style="margin-top:8px">已存在（將依選擇覆蓋或略過，料號多時可捲動）：</div><div class="badlist">${dup.map(n=>`<div class="badrow"><span class="pn">${n}</span><span class="miss" style="color:var(--ink-2)">${PARTS[n].length} 點</span></div>`).join('')}</div>`:''}
+     </div>
+     <div class="cfoot">
+       <button type="button" data-x>取消</button>
+       <button type="button" data-x id="impKeep">保留現有（略過重複）</button>
+       <button type="button" class="danger" data-x id="impOw">全部覆蓋</button>
+     </div>
+   </div>`);
+  document.getElementById('impKeep').addEventListener('click',()=>toast('已匯入 '+neu.length+' 個新料號，'+dup.length+' 個重複略過'));
+  document.getElementById('impOw').addEventListener('click',()=>toast('已匯入 '+names.length+' 個料號（'+dup.length+' 個覆蓋）'));
+}
+// 匯入位置不符 → 告警並中止整個匯入（PNO-06-G4）；料號可能數百筆，只列不支援的、可捲動
+function importBlock(file,bad,machKeys){
+  const machLine=[...machKeys].sort((a,b)=>a.localeCompare(b)).map(k=>'排'+k.split('-')[0]+'·點'+k.split('-')[1]).join('、');
+  bad.sort((a,b)=>a.n.localeCompare(b.n,'zh-Hant'));
+  const rows=bad.map(b=>`<div class="badrow"><span class="pn">${b.n}</span><span class="miss"><span class="lbl">缺</span>${b.miss.map(posTxt).join('、')}</span></div>`).join('');
+  overlay(`
+   <div class="card warn" role="alertdialog">
+     <h4>⚠ ${bad.length} 個料號與機台不符，已中止匯入</h4>
+     <div class="cbody">
+       檔案 <b>${file.name}</b> 中有這些料號需要本機沒有的位置，<b>未寫入任何料號</b>。僅列出不支援的料號與缺少的位置（料號多時可捲動）：
+       <div class="badlist">${rows}</div>
+       <div class="d" style="margin-top:10px">機台目前位置：${machLine}</div>
+       <div class="d">請在手動設定補齊這些位置，或改用與本機相符的料號檔。</div>
+     </div>
+     <div class="cfoot"><button type="button" class="primary" data-x>我知道了</button></div>
+   </div>`);
+}
+
+// 新增/刪除/版面（示意）
+document.getElementById('addBtn').addEventListener('click',()=>{rows.push({id:rows.length+1,name:'探頭'+(rows.length+1),row:1,point:1,cal:'未校準',upper:0.2,lower:0.0,on:true});render();});
+let sel=-1;
+plb.addEventListener('click',e=>{const tr=e.target.closest('tr');if(!tr)return;[...plb.children].forEach((x,k)=>{x.style.boxShadow=x===tr?'inset 0 0 0 2px var(--focus)':'';if(x===tr)sel=k;});document.getElementById('delBtn').disabled = sel!==rows.length-1;});
+document.getElementById('delBtn').addEventListener('click',()=>{if(sel===rows.length-1){rows.pop();sel=-1;document.getElementById('delBtn').disabled=true;render();}});
+document.getElementById('plateBtn').addEventListener('click',()=>toast('版面設定（示意，另見板子尺寸對話框）'));
+
+// ---- overlay / toast ----
+const host=document.getElementById('overlayHost');
+function overlay(html){const o=document.createElement('div');o.className='ovl';o.innerHTML=html;host.appendChild(o);o.addEventListener('click',e=>{if(e.target===o||e.target.hasAttribute('data-x'))closeOverlay();});}
+function closeOverlay(){host.innerHTML='';}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),1800);}
+
+// ---- 樣本狀態 ----
+document.querySelectorAll('.samples button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.samples button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  closeOverlay();
+  const s=b.dataset.state;
+  if(s==='manual'){setMode('manual');}
+  else if(s==='pn-ok'){setMode('pn');document.getElementById('pnsel').value='A板';loadPart();}
+  else if(s==='pn-warn'){setMode('pn');document.getElementById('pnsel').value='C板-五點';loadPart();}
+  else if(s==='saveas'){setMode('manual');document.getElementById('saveAsBtn').click();}
+  else if(s==='imp-bad'){setMode('manual');doImport(FILE_BAD);}
+}));
+
+// 料號下拉：由排序後的料號產生（原生 select 下拉自動捲動）
+document.getElementById('pnsel').innerHTML=Object.keys(PARTS).sort((a,b)=>a.localeCompare(b,'zh-Hant')).map(n=>`<option>${n}</option>`).join('');
+render();
+</script>
+</body>
+</html>
