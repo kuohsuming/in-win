@@ -26,5 +26,9 @@
 
 1. ~~虛擬 HTML 原型 → 討論 UI 細節 → 回填畫面設計規格~~（完成:原型 + §5.10.1）。
 2. 新表進 `sql/in-win.sql` + 既有機台 migration。
-3. 實作:模式切換、料號 CRUD、載入/子集檢查/告警、儲存/另存、判定接點(JDG 改讀生效料號)、USB 匯出/匯入(PNO-06,Excel、合併 upsert、整檔驗證)。
-4. 測試:PNO-G1～G3、PNO-A1～A5、PNO-06-G1～G3、PNO-06-A1～A4 對應測試。
+3. 實作進度:
+   - ✅ 資料層:`part_tolerance`／`station_state` 表、`partno.py`(驗證/overlay/匯入匯出/effective_views)、store 存取(增量 1)。
+   - ✅ 判定接點:`backend` 生效料號 overlay、重開機記住(`set_active_part`／`_refresh_effective`，增量 2b)。
+   - ✅ 設備設定 UI 階段 1:料號列(載入生效/另存/匯入/匯出)、子集告警、兩道匯入檢查(增量 3)。
+   - ⏳ 階段 2:料號模式表格可編輯 + 儲存回存(PNO-04 儲存／PNO-05)、匯出「指定料號」勾選清單、主畫面生效料號 badge。
+4. 測試:✅ 資料層 18 項、UI 子集/生效 2 項;待補 PNO-04 儲存回存、匯入匯出整合測試。

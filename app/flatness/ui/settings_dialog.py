@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import bootp, bootp_watch, calibrate, definition, lan, netinfo, positions
+from .. import bootp, bootp_watch, calibrate, definition, lan, netinfo, partno, positions
 from ..lan import DL_STATUSES, LIVE, MAINT, OTHER, RETIRED, STATUS_NAME, STATUS_SHORT, UNCLASSIFIED
 from ..store import StoreError
 from .theme import C, tag_style
@@ -482,6 +482,25 @@ class SettingsDialog(QDialog):
         hdr.addStretch()
         # JDG-06（2026-12-02 PO）：移除「自己輸入上下限」勾選框；上下限一律為輸入框（free_limits 固定 True）
         pb.addLayout(hdr)
+        # 允收料號（PNO-02／04／06）：選用生效、另存、匯入匯出
+        partbar = QHBoxLayout()
+        partbar.addWidget(_label("允收料號", "label"))
+        self.part_combo = QComboBox()
+        self.part_combo.setMinimumWidth(170)
+        self.part_combo.setToolTip("依料號名稱排序；料號多時可捲動")
+        partbar.addWidget(self.part_combo)
+        self.btn_part_load = _btn("載入（生效）", "small", self._part_load)
+        self.btn_part_load.setToolTip("以此料號作為產線 OK／NG 判定依據（PNO-02／03）")
+        self.btn_part_saveas = _btn("另存為料號", "small", self._part_saveas)
+        self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成料號（PNO-04）")
+        self.btn_part_import = _btn("匯入料號", "small", self._part_import)
+        self.btn_part_export = _btn("匯出料號", "small", self._part_export)
+        for b in (self.btn_part_load, self.btn_part_saveas, self.btn_part_import, self.btn_part_export):
+            partbar.addWidget(b)
+        partbar.addStretch()
+        self.part_active_label = _label("", "note")
+        partbar.addWidget(self.part_active_label)
+        pb.addLayout(partbar)
         pt = self.probe_table = QTableWidget(0, 9)
         pt.setHorizontalHeaderLabels(("探頭 ID", "啟用", "位置名稱", "第幾排", "第幾點", "校準", "", "上限", "下限"))
         pt.verticalHeader().hide()
@@ -658,6 +677,7 @@ class SettingsDialog(QDialog):
             first = next(iter(self._visible_devices()), None)
             self.selected = first.mac if first else None
         self._render_all()
+        self._part_refresh()
 
     def _devices(self) -> list[lan.LanDevice]:
         return list(self.work.values())
@@ -1001,6 +1021,172 @@ class SettingsDialog(QDialog):
             for col, tip in ((P_UP, "允收上限：讀值 ≤ 此值為合格"), (P_LO, "允收下限：讀值 ≥ 此值為合格")):
                 v = self._limit_value(self.probe_table.cellWidget(r, col))
                 self.probe_table.setCellWidget(r, col, self._limit_widget(v if v is not None else 0.0, tip))
+
+    # ------------------------------------------------------------ 允收料號（PNO-02／03／04／06）
+
+    def _machine_positions(self):
+        """目前工作設備中所有已設定位置（排,點）的探頭（跨設備攤平；PNO-03）。"""
+        probes = [p for d in self.work.values() for p in ((d.config or {}).get("probes") or [])]
+        return partno.machine_positions(probes)
+
+    def _current_positions(self):
+        """由目前工作設備收集 (排,點,上限,下限)（PNO-04 另存為料號）。"""
+        out = []
+        for d in self.work.values():
+            for p in (d.config or {}).get("probes") or []:
+                r, pt = p.get("row"), p.get("point")
+                if r and pt:
+                    lo, up = lan.probe_limits(p)
+                    out.append({"row": int(r), "point": int(pt), "upper": up, "lower": lo})
+        return out
+
+    def _pos_text(self, p):
+        return f"{self.names.row(p['row'])}·{self.names.point(p['point'])}"
+
+    def _part_refresh(self):
+        if not hasattr(self, "part_combo"):
+            return
+        try:
+            names = self.backend.store.list_parts()
+        except Exception as exc:
+            log.warning("讀取料號清單失敗：%s", exc)
+            names = []
+        cur = self.part_combo.currentText()
+        self.part_combo.blockSignals(True)
+        self.part_combo.clear()
+        self.part_combo.addItems(names)
+        if cur in names:
+            self.part_combo.setCurrentText(cur)
+        self.part_combo.blockSignals(False)
+        editable = not self.read_only
+        self.btn_part_load.setEnabled(bool(names) and editable)
+        self.btn_part_saveas.setEnabled(editable)
+        self.btn_part_import.setEnabled(editable)
+        active = getattr(self.backend, "active_part", "") or ""
+        self.part_active_label.setText(f"生效料號：{active}" if active else "判定依據：手動設定")
+
+    def _part_load(self):
+        name = self.part_combo.currentText().strip()
+        if not name:
+            return
+        try:
+            positions = self.backend.store.load_part(name)
+        except Exception as exc:
+            self._warn(f"讀取料號失敗：{exc}")
+            return
+        if not positions:
+            self._warn(f"料號「{name}」沒有資料。")
+            return
+        missing = partno.missing_positions(positions, self._machine_positions())
+        if missing:   # PNO-03：位置對不上 → 告警、不生效、列出料號全部位置
+            allpos = "、".join(self._pos_text(p) for p in positions)
+            miss = "、".join(self._pos_text(p) for p in missing)
+            self._warn(f"料號「{name}」有位置不在目前機台，未套用。\n\n"
+                       f"料號需要的位置：{allpos}\n缺少（請在手動設定補齊）：{miss}")
+            return
+        try:
+            self.backend.set_active_part(name)
+        except Exception as exc:
+            self._warn(f"無法設定生效料號：{exc}")
+            return
+        self._part_refresh()
+        self.toast.show_text(f"已載入料號「{name}」，產線 OK／NG 依此料號判定")
+
+    def _part_saveas(self):
+        try:
+            clean = partno.validated(self._current_positions())
+        except partno.PartError as exc:
+            self._warn(f"目前設定無法存成料號：{exc}")
+            return
+        name, ok = QInputDialog.getText(self, "另存為料號", "料號名稱：")
+        name = partno.clean_name(name)
+        if not ok or not name:
+            return
+        try:
+            if self.backend.store.part_exists(name) and show_message(
+                    self, f"料號「{name}」已存在，是否以目前設定覆蓋？", title="另存為料號",
+                    buttons=("取消", "覆蓋"), primary=1, kind="warn") != 1:
+                return
+            self.backend.store.save_parts({name: clean})
+        except Exception as exc:
+            self._warn(f"無法儲存料號：{exc}")
+            return
+        self._part_refresh()
+        self.part_combo.setCurrentText(name)
+        self.toast.show_text(f"已儲存料號「{name}」（{len(clean)} 點）")
+
+    def _part_import(self):
+        path = pick_path(self, "匯入料號（選 Excel 檔）", self._usb_start(), mode="open",
+                         name_filter="Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            file_parts = partno.read_xlsx(path)   # PNO-06 第一道：格式／內容驗證
+        except partno.PartError as exc:
+            self._warn(f"料號檔不合法，未匯入：\n\n{exc}")
+            return
+        bad = partno.check_against_machine(file_parts, self._machine_positions())   # 第二道：與機台比對
+        if bad:   # 任一不符 → 中止整個匯入，只列不支援的料號（PNO-06）
+            lines = [f"・{b['name']}　缺：" + "、".join(self._pos_text(m) for m in b["missing"])
+                     for b in bad[:15]]
+            more = f"\n…共 {len(bad)} 個料號不符" if len(bad) > 15 else ""
+            self._warn(f"檔案中有 {len(bad)} 個料號需要本機沒有的位置，已中止匯入（未寫入任何料號）：\n\n"
+                       + "\n".join(lines) + more + "\n\n請先在手動設定把機台探頭設到這些位置。")
+            return
+        existing = [n for n in file_parts if self.backend.store.part_exists(n)]
+        overwrite = False
+        if existing:
+            dup = "、".join(existing[:10]) + ("…" if len(existing) > 10 else "")
+            choice = show_message(self, f"檔案含 {len(file_parts)} 個料號，其中 {len(existing)} 個已存在"
+                                  f"（{dup}）。\n\n已存在的要如何處理？", title="匯入料號",
+                                  buttons=("取消", "保留現有", "全部覆蓋"), primary=1, kind="warn")
+            if choice <= 0:
+                return
+            overwrite = choice == 2
+        to_write = partno.merge(file_parts, existing, overwrite)
+        try:
+            n = self.backend.store.save_parts(to_write)
+        except Exception as exc:
+            self._warn(f"匯入失敗：{exc}")
+            return
+        self._part_refresh()
+        self.toast.show_text(f"已匯入 {n} 個料號" + (f"（{len(existing)} 個略過）" if existing and not overwrite else ""))
+
+    def _part_export(self):
+        try:
+            all_parts = self.backend.store.load_all_parts()
+        except Exception as exc:
+            self._warn(f"讀取料號失敗：{exc}")
+            return
+        if not all_parts:
+            self._warn("目前沒有料號可匯出。")
+            return
+        path = pick_path(self, "匯出料號到", self._usb_start() + "/料號.xlsx", mode="save",
+                         name_filter="Excel (*.xlsx)")
+        if not path:
+            return
+        if not path.endswith(".xlsx"):
+            path += ".xlsx"
+        try:
+            n = partno.write_xlsx(path, all_parts)
+        except Exception as exc:
+            self._warn(f"匯出失敗：{exc}")
+            return
+        self.toast.show_text(f"已匯出 {n} 個料號到 {path}")
+
+    @staticmethod
+    def _usb_start():
+        """匯入匯出的起始目錄：優先隨身碟（/media/<user> 下的掛載點，EXP-06），否則家目錄。"""
+        import os
+        from pathlib import Path
+        media = Path("/media") / os.environ.get("USER", "")
+        try:
+            for p in sorted(media.iterdir()):
+                if p.is_dir() and os.path.ismount(p):
+                    return str(p)
+        except Exception:
+            pass
+        return str(Path.home())
 
     def _button_row(self, btn) -> int:
         for r in range(self.probe_table.rowCount()):

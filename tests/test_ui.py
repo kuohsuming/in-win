@@ -219,6 +219,37 @@ class SettingsDialogTest(UiBase):
         d.btn_commit.click()
         self.assertEqual(by_mac(self.store.load())["00:01:FC:DE:3A:76"].config["probes"][0]["upper"], 0.3)
 
+    def _give_positions(self, cells=((1, 1), (1, 2), (2, 1), (2, 2)), upper=0.2, lower=-0.2):
+        mac = sample_devices()[0].mac
+        for p, (r, pt) in zip(self.dlg.work[mac].config["probes"], cells):
+            p["row"], p["point"], p["upper"], p["lower"] = r, pt, upper, lower
+
+    def test_part_bar_subset_and_activate(self):  # PNO-02／03：料號列載入、子集檢查、生效
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}],
+                               "F板": [{"row": 3, "point": 1, "upper": 0.2, "lower": -0.2}]})
+        d._part_refresh()
+        self.assertEqual([d.part_combo.itemText(i) for i in range(d.part_combo.count())], ["A板", "F板"])
+        self.assertIn("手動設定", d.part_active_label.text())
+        d.part_combo.setCurrentText("F板")            # 位置 (3,1) 機台沒有 → 擋下、不生效
+        self.warnings.clear()
+        d._part_load()
+        self.assertTrue(self.warnings)
+        self.assertEqual(self.be.active_part, "")
+        d.part_combo.setCurrentText("A板")            # 位置都在機台 → 生效
+        self.warnings.clear()
+        d._part_load()
+        self.assertEqual(self.warnings, [])
+        self.assertEqual(self.be.active_part, "A板")
+        self.assertIn("A板", d.part_active_label.text())
+
+    def test_part_saveas_collects_positions(self):  # PNO-04：另存為料號收集目前位置與上下限
+        self._give_positions(upper=0.3, lower=-0.1)
+        poss = self.dlg._current_positions()
+        self.assertEqual(len(poss), 4)
+        self.assertIn({"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}, poss)
+
     def test_lower_above_upper_blocks_save(self):  # JDG-06-A3
         d = self.dlg
         d.select("00:01:FC:DE:3A:76")
