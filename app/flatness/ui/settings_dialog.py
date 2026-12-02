@@ -18,7 +18,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QTextDocument
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QAbstractSpinBox, QDoubleSpinBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate,
     QTableWidget, QTableWidgetItem,
@@ -144,6 +144,7 @@ class SettingsDialog(QDialog):
         self.replaced_from: dict[str, str] = {}   # 新機 MAC → 舊機 MAC（DSC-14 探測時辨識舊機）
         self.ip_checks: dict[str, tuple[str, str, str]] = {}  # mac → (ip, 狀態, 文字)
         self.free_limits = True                              # JDG-06 rev3：上下限固定自己輸入（勾選框鎖定、預設勾）
+        self.part_mode = False                               # PNO-02：False＝手動設定、True＝料號設定（表格編輯只寫料號表）
         self.ip_check_macs: dict[str, str | None] = {}       # mac → ARP 回應者的 MAC（DSC-22 與 DSC-10 合併用）
         self.selected: str | None = None
         self.read_only = False
@@ -484,21 +485,33 @@ class SettingsDialog(QDialog):
         pb.addLayout(hdr)
         # 允收料號（PNO-02／04／06）：選用生效、另存、匯入匯出
         partbar = QHBoxLayout()
-        partbar.addWidget(_label("允收料號", "label"))
+        partbar.addWidget(_label("判定依據", "label"))
+        self.btn_manual = QPushButton("手動設定")      # PNO-02 模式切換
+        self.btn_partmode = QPushButton("料號設定")
+        grp = QButtonGroup(self)
+        for b in (self.btn_manual, self.btn_partmode):
+            b.setCheckable(True)
+            b.setProperty("kind", "small")
+            b.setCursor(Qt.PointingHandCursor)
+            grp.addButton(b)
+            partbar.addWidget(b)
+        self.btn_manual.setChecked(True)
+        self.btn_manual.clicked.connect(lambda: self._set_part_mode(False))
+        self.btn_partmode.clicked.connect(lambda: self._set_part_mode(True))
+        partbar.addSpacing(10)
+        partbar.addWidget(_label("料號", "label"))
         self.part_combo = QComboBox()
         self.part_combo.setMinimumWidth(170)
         self.part_combo.setToolTip("依料號名稱排序；料號多時可捲動")
+        self.part_combo.currentTextChanged.connect(self._on_part_combo)
         partbar.addWidget(self.part_combo)
-        self.btn_part_load = _btn("載入（生效）", "small", self._part_load)
-        self.btn_part_load.setToolTip("以此料號作為產線 OK／NG 判定依據（PNO-02／03）")
         self.btn_part_save = _btn("儲存回料號", "small", self._part_save)
         self.btn_part_save.setToolTip("以目前各探頭的位置與上下限更新（覆蓋）目前生效的料號（PNO-04）")
         self.btn_part_saveas = _btn("另存為料號", "small", self._part_saveas)
         self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成新料號（PNO-04）")
         self.btn_part_import = _btn("匯入料號", "small", self._part_import)
         self.btn_part_export = _btn("匯出料號", "small", self._part_export)
-        for b in (self.btn_part_load, self.btn_part_save, self.btn_part_saveas,
-                  self.btn_part_import, self.btn_part_export):
+        for b in (self.btn_part_save, self.btn_part_saveas, self.btn_part_import, self.btn_part_export):
             partbar.addWidget(b)
         partbar.addStretch()
         self.part_active_label = _label("", "note")
@@ -679,8 +692,19 @@ class SettingsDialog(QDialog):
         if self.selected not in self.work:
             first = next(iter(self._visible_devices()), None)
             self.selected = first.mac if first else None
+        self.part_mode = False
         self._render_all()
         self._part_refresh()
+        active = getattr(self.backend, "active_part", "") or ""   # PNO-02：開啟時若有生效料號，進料號模式顯示
+        if active:
+            self.part_combo.setCurrentText(active)
+            if not self._enter_part_mode(active, quiet=True):
+                try:
+                    self.backend.set_active_part("")   # 料號已不符機台 → 停留手動
+                except StoreError:
+                    pass
+                self._part_refresh()
+        self._sync_mode_buttons()
 
     def _devices(self) -> list[lan.LanDevice]:
         return list(self.work.values())
@@ -1063,38 +1087,86 @@ class SettingsDialog(QDialog):
         self.part_combo.blockSignals(False)
         editable = not self.read_only
         active = getattr(self.backend, "active_part", "") or ""
-        self.btn_part_load.setEnabled(bool(names) and editable)
+        self.btn_manual.setEnabled(editable)
+        self.btn_partmode.setEnabled(bool(names) and editable)
         self.btn_part_save.setEnabled(bool(active) and editable)
         self.btn_part_saveas.setEnabled(editable)
         self.btn_part_import.setEnabled(editable)
+        self._sync_mode_buttons()
         self.part_active_label.setText(f"生效料號：{active}" if active else "判定依據：手動設定")
 
-    def _part_load(self):
-        name = self.part_combo.currentText().strip()
-        if not name:
+    def _sync_mode_buttons(self):
+        self.btn_manual.setChecked(not self.part_mode)
+        self.btn_partmode.setChecked(self.part_mode)
+
+    def _set_part_mode(self, on: bool):
+        """切換手動／料號模式（PNO-02）。進入料號模式需選定料號並通過子集檢查。"""
+        if self.read_only:
+            self._sync_mode_buttons()
             return
+        if on == self.part_mode:
+            self._sync_mode_buttons()
+            return
+        if on:
+            if not self.part_combo.currentText().strip():
+                self._warn("請先選擇料號；若清單是空的，請先用「另存為料號」或「匯入料號」。")
+                self._sync_mode_buttons()
+                return
+            if not self._enter_part_mode(self.part_combo.currentText().strip()):
+                self._sync_mode_buttons()
+                return
+        else:
+            self._exit_part_mode()
+        self._sync_mode_buttons()
+
+    def _on_part_combo(self, _text):
+        if self.part_mode and self.part_combo.currentText().strip():   # 料號模式下換料號即重新套用
+            self._enter_part_mode(self.part_combo.currentText().strip())
+
+    def _part_load(self):   # 保留名稱：以目前下拉選定的料號進入料號模式
+        self._set_part_mode(True)
+
+    def _enter_part_mode(self, name, quiet: bool = False) -> bool:
+        """進入料號模式：子集檢查 → 生效 → 表格顯示該料號的上下限／啟用（可編輯）。回傳是否成功。"""
         try:
             positions = self.backend.store.load_part(name)
         except Exception as exc:
             self._warn(f"讀取料號失敗：{exc}")
-            return
+            return False
         if not positions:
             self._warn(f"料號「{name}」沒有資料。")
-            return
+            return False
         missing = partno.missing_positions(positions, self._machine_positions())
-        if missing:   # PNO-03：位置對不上 → 告警、不生效、列出料號全部位置
+        if missing:   # PNO-03：位置對不上 → 告警、不套用、列出料號全部位置
             allpos = "、".join(self._pos_text(p) for p in positions)
             miss = "、".join(self._pos_text(p) for p in missing)
-            self._warn(f"料號「{name}」有位置不在目前機台，未套用。\n\n"
+            self._warn(f"料號「{name}」有位置不在目前機台，無法套用。\n\n"
                        f"料號需要的位置：{allpos}\n缺少（請在手動設定補齊）：{miss}")
-            return
+            return False
         try:
-            self.backend.set_active_part(name)
+            self.backend.set_active_part(name)   # 產線生效 + overlay（PNO-02/03）
         except Exception as exc:
             self._warn(f"無法設定生效料號：{exc}")
-            return
+            return False
+        for d in self.work.values():             # 把料號上下限／啟用套到表格（就地編輯用）
+            partno.apply_overlay(positions, (d.config or {}).get("probes") or [])
+        self.original = {m: d.copy() for m, d in self.work.items()}  # overlay 本身不算裝置變更
+        self.part_mode = True
+        self._render_all()
         self._part_refresh()
-        self.toast.show_text(f"已載入料號「{name}」，產線 OK／NG 依此料號判定")
+        if not quiet:
+            self.toast.show_text(f"已切到料號模式：{name}（產線判定依此料號；此模式「儲存回料號」只寫料號表）")
+        return True
+
+    def _exit_part_mode(self):
+        """切回手動設定：清除生效料號、還原裝置設定到表格。"""
+        self.part_mode = False
+        try:
+            self.backend.set_active_part("")
+        except Exception as exc:
+            log.warning("切回手動時清除生效料號失敗：%s", exc)
+        self.load()   # 重新從裝置設定載入（還原 overlay 前的值）
+        self.toast.show_text("已切回手動設定")
 
     def _part_saveas(self):
         try:
@@ -1575,8 +1647,11 @@ class SettingsDialog(QDialog):
         dirty = self.is_dirty()
         self.dirty_label.setText("● 有尚未儲存的變更" if dirty else "")
         # 儲存鍵只跟設定變更走，與偵測（探索、ARP 探測）無關；設定有錯時按下才列出錯誤（EDT-03）
-        self.btn_save.setEnabled(dirty)
-        reason = self._save_blocked_reason() if dirty else ""
+        self.btn_save.setEnabled(dirty and not self.part_mode)   # 料號模式：裝置「儲存」停用（PNO-05 不寫 dl_en1_config）
+        if self.part_mode:
+            reason = "料號模式：裝置「儲存」已停用，請用「儲存回料號」寫入料號表"
+        else:
+            reason = self._save_blocked_reason() if dirty else ""
         self.save_hint.setText(reason)
         self.save_hint.setToolTip("\n".join(i.text() for i in self._problems()))
         o = self.original.get(self.selected)

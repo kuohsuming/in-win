@@ -262,6 +262,24 @@ class SettingsDialogTest(UiBase):
         d._part_refresh()
         self.assertTrue(d.btn_part_save.isEnabled())         # 生效後 → 啟用
 
+    def test_part_mode_switch(self):  # PNO-02／05：手動/料號模式切換、料號模式停用裝置儲存
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}]})
+        d._part_refresh()
+        d.part_combo.setCurrentText("A板")
+        d._set_part_mode(True)
+        self.assertTrue(d.part_mode)
+        self.assertEqual(self.be.active_part, "A板")
+        self.assertTrue(d.btn_partmode.isChecked())
+        d._update_buttons()                                  # 料號模式：裝置「儲存」停用、提示改走儲存回料號
+        self.assertFalse(d.btn_save.isEnabled())
+        self.assertIn("料號模式", d.save_hint.text())
+        d._set_part_mode(False)                              # 切回手動 → 清生效、還原
+        self.assertFalse(d.part_mode)
+        self.assertEqual(self.be.active_part, "")
+        self.assertTrue(d.btn_manual.isChecked())
+
     def test_lower_above_upper_blocks_save(self):  # JDG-06-A3
         d = self.dlg
         d.select("00:01:FC:DE:3A:76")
