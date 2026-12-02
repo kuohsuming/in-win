@@ -544,6 +544,9 @@ class SettingsDialog(QDialog):
         self.part_combo.setToolTip("依料號名稱排序；料號多時可捲動。選取後立即生效")
         self.part_combo.currentTextChanged.connect(self._on_part_combo)   # 選取即載入，不需「載入」鍵
         partbar.addWidget(self.part_combo)
+        self.btn_part_delete = _btn("刪除料號", "small-danger", self._part_delete)  # PNO-04：破壞性，按下後確認
+        self.btn_part_delete.setToolTip("從料號表刪除目前選取的料號（無法復原）")
+        partbar.addWidget(self.btn_part_delete)
         # 生效料號狀態 .state：靠右、綠色粗體（固定佔位，切換模式時不留殘影）
         self.part_active_label = _label("", "note")
         self.part_active_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1146,6 +1149,7 @@ class SettingsDialog(QDialog):
         self.btn_part_saveas.setEnabled(editable)
         self.btn_part_import.setEnabled(editable)
         self.part_combo.setEnabled(editable and bool(names))
+        self.btn_part_delete.setEnabled(editable and bool(names))
         self._sync_mode_buttons()
         # 手動模式右側留白（左側「判定依據」標籤與按下的分段已表達，不重複）；料號模式顯示生效料號
         self.part_active_label.setText(f"生效料號：{active}" if active else "")
@@ -1196,6 +1200,30 @@ class SettingsDialog(QDialog):
             self._warn("請先選擇料號；若清單是空的，請先用「另存為料號」或「匯入料號」。")
             return
         self._enter_part_mode(name)
+
+    def _part_delete(self):
+        """刪除料號（PNO-04）：破壞性、不可復原，先確認；刪掉生效中的料號會切回手動設定。"""
+        name = self.part_combo.currentText().strip()
+        if not name:
+            self._warn("請先選擇要刪除的料號。")
+            return
+        active = (getattr(self.backend, "active_part", "") or "") == name
+        extra = "\n\n這是目前生效的料號，刪除後會切回手動設定（判定改用機台本身的設定）。" if active else ""
+        if show_message(self, f"確定要刪除料號「{name}」？刪除後無法復原。{extra}",
+                        title="刪除料號", buttons=("取消", "刪除"), primary=0, kind="warn") != 1:
+            return
+        try:
+            removed = self.backend.store.delete_part(name)
+        except Exception as exc:
+            self._warn(f"刪除料號失敗：{exc}")
+            return
+        if not removed:
+            self._warn(f"料號「{name}」已不存在。")
+        if active:                      # 生效料號沒了 → 回到機台本身的設定，不自動改用其他料號
+            self._exit_part_mode()
+            self._sync_mode_buttons()
+        self._part_refresh()
+        self.toast.show_text(f"已刪除料號「{name}」" + ("，已切回手動設定" if active else ""))
 
     def _enter_part_mode(self, name, quiet: bool = False) -> bool:
         """進入料號模式：子集檢查 → 生效 → 表格顯示該料號的上下限／啟用（可編輯）。回傳是否成功。"""

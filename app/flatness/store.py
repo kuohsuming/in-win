@@ -156,6 +156,12 @@ class MemoryStore:
                 self.parts[name] = [dict(x) for x in positions]
             return len(mapping)
 
+    def delete_part(self, name: str) -> bool:
+        """刪除料號（PNO-04）；回傳是否真的刪到。"""
+        with self._lock:
+            self._check()
+            return self.parts.pop(name, None) is not None
+
     # 機台狀態（PNO-02）
     def get_state(self, key: str) -> str | None:
         with self._lock:
@@ -476,6 +482,21 @@ class MySQLStore:
                     [(name, json.dumps(positions, ensure_ascii=False)) for name, positions in mapping.items()])
             conn.commit()
             return len(mapping)
+        except pymysql.MySQLError as exc:
+            conn.rollback()
+            raise StoreError(_write_error(exc)) from exc
+        finally:
+            conn.close()
+
+    def delete_part(self, name: str) -> bool:
+        """刪除料號（PNO-04）；回傳是否真的刪到。需要 part_tolerance 的 DELETE 權限（見 sql/in-win.sql）。"""
+        import pymysql
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                n = cur.execute("DELETE FROM part_tolerance WHERE part_no = %s", (name,))
+            conn.commit()
+            return bool(n)
         except pymysql.MySQLError as exc:
             conn.rollback()
             raise StoreError(_write_error(exc)) from exc

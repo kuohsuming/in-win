@@ -319,6 +319,40 @@ class SettingsDialogTest(UiBase):
         d._set_part_mode(False)
         self.assertEqual(d.name_edit.text(), "改過的名稱")    # 沒有 overlay 要還原，不該重讀
 
+    def test_part_delete(self):  # PNO-04：刪除料號須先確認；取消不刪
+        from unittest import mock
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}],
+                               "B板": [{"row": 1, "point": 2, "upper": 0.2, "lower": -0.2}]})
+        d._part_refresh()
+        d.part_combo.setCurrentText("B板")
+        with mock.patch.object(sd, "show_message", lambda *a, **k: 0):      # 按「取消」
+            d._part_delete()
+        self.assertIn("B板", self.store.list_parts())                       # 沒刪
+        with mock.patch.object(sd, "show_message", lambda *a, **k: 1):      # 按「刪除」
+            d._part_delete()
+        self.assertEqual(self.store.list_parts(), ["A板"])
+        self.assertEqual([d.part_combo.itemText(i) for i in range(d.part_combo.count())], ["A板"])
+
+    def test_part_delete_active_returns_to_manual(self):  # PNO-04：刪掉生效料號 → 切回手動設定
+        from unittest import mock
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}]})
+        d._part_refresh()
+        d.part_combo.setCurrentText("A板")
+        d._set_part_mode(True)
+        self.assertEqual(self.be.active_part, "A板")
+        with mock.patch.object(sd, "show_message", lambda *a, **k: 1):
+            d._part_delete()
+        self.assertEqual(self.store.list_parts(), [])
+        self.assertEqual(self.be.active_part, "")       # 生效料號清掉
+        self.assertFalse(d.part_mode)                   # 回手動設定，不自動改用其他料號
+        self.assertTrue(d.part_panel.isHidden())
+
     def test_part_import_aborts_on_unsupported(self):  # PNO-06：含本機沒有的位置 → 整批中止、不寫入
         from unittest import mock
         from flatness import partno

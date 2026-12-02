@@ -65,9 +65,11 @@ def test_overlay_all_match():
     mpos = partno.machine_positions(pr)
     assert partno.missing_positions(positions, mpos) == []
     partno.apply_overlay(positions, pr)
-    by = {(p["row"], p["point"]): p for p in pr}
-    assert by[(1, 1)]["upper"] == 0.3 and by[(1, 1)]["lower"] == -0.1 and by[(1, 1)]["enabled"] is True
-    assert by[(2, 2)]["enabled"] is False  # 料號未含 → 停用
+    from app.flatness import positions as pos_mod
+    by = {p["id"]: p for p in pr}                      # 停用者位置會被清為未定，故以 ID 索引
+    assert by[1]["upper"] == 0.3 and by[1]["lower"] == -0.1 and pos_mod.is_enabled(by[1])
+    assert not pos_mod.is_enabled(by[4])               # 料號未含 (2,2) → 停用
+    assert by[4].get("row") is None and by[4].get("point") is None   # 停用者位置改為未定（PDT-03）
 
 
 def test_overlay_missing_position():
@@ -159,3 +161,25 @@ def test_store_state_roundtrip():  # PNO-02：生效料號重開機後記住
     assert s.get_state("active_part") == "A板"
     s.set_state("active_part", "")  # 手動模式
     assert s.get_state("active_part") == ""
+
+
+def test_store_delete_part():  # PNO-04：刪除料號
+    from app.flatness.store import MemoryStore
+    st = MemoryStore()
+    st.save_parts({"A板": [pos(1, 1, 0.2, -0.2)], "B板": [pos(1, 2, 0.2, -0.2)]})
+    assert st.delete_part("A板") is True
+    assert st.list_parts() == ["B板"]
+    assert st.load_part("A板") is None
+    assert st.delete_part("A板") is False        # 已不存在 → False，不報錯
+
+
+def test_overlay_disables_cleanly():  # PNO-03：停用的探頭不可留著位置（PDT-03），也不可留舊的 tolerance
+    from app.flatness import positions as pos_mod
+    pr = probes((1, 1), (1, 2), (1, 3))
+    for p in pr:
+        p["tolerance"] = 0.5                      # 舊欄位：不可與 upper／lower 併用
+    partno.apply_overlay([pos(1, 1, 0.3, -0.3)], pr)
+    assert pos_mod.is_enabled(pr[0]) and pr[0]["upper"] == 0.3 and "tolerance" not in pr[0]
+    for p in pr[1:]:                              # 料號沒涵蓋 → 停用且位置改為未定
+        assert not pos_mod.is_enabled(p)
+        assert p.get("row") is None and p.get("point") is None

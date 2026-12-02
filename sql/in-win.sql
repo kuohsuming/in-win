@@ -319,7 +319,8 @@ CREATE TABLE IF NOT EXISTS flatness_sim.station_state  LIKE flatness.station_sta
 
 -- -----------------------------------------------------------------------------
 -- 4. App 帳號（INS-05）
---    只能從本機連線；SELECT、INSERT、UPDATE；另只對 lan_device 有 DELETE（設定頁「刪除」DSC-18），
+--    只能從本機連線；SELECT、INSERT、UPDATE；另只對 lan_device（設定頁「刪除」DSC-18）與
+--    part_tolerance（料號「刪除料號」PNO-04）有 DELETE，
 --    量測紀錄（inspection、inspection_point）與資料表本身無法刪除
 -- -----------------------------------------------------------------------------
 CREATE USER IF NOT EXISTS 'flatness_app'@'localhost' IDENTIFIED BY RANDOM PASSWORD;
@@ -327,3 +328,6 @@ CREATE USER IF NOT EXISTS 'flatness_app'@'localhost' IDENTIFIED BY RANDOM PASSWO
 GRANT SELECT, INSERT, UPDATE ON flatness.*     TO 'flatness_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON flatness_sim.* TO 'flatness_app'@'localhost';
 GRANT DELETE ON flatness.lan_device TO 'flatness_app'@'localhost';
+-- 料號可刪除（PNO-04，2026-12-02 PO）；既有機台升級時這兩行要補跑一次
+GRANT DELETE ON flatness.part_tolerance     TO 'flatness_app'@'localhost';
+GRANT DELETE ON flatness_sim.part_tolerance TO 'flatness_app'@'localhost';

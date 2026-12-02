@@ -106,15 +106,18 @@ def apply_overlay(positions, probes) -> None:
     """把料號上下限套到探頭（PNO-03，就地修改工作副本，不寫回 dl_en1_config）：
     位置對上的探頭設料號上下限並啟用，其餘探頭停用。呼叫端須先確認 missing_positions 為空才套用。
     """
+    from . import positions as pos_mod
+
     pm = pos_map(positions)
     for p in probes or []:
         r, pt = p.get("row"), p.get("point")
         key = (int(r), int(pt)) if r and pt else None
         if key in pm:
             p["lower"], p["upper"] = pm[key]
-            p["enabled"] = True
+            p.pop("tolerance", None)      # 舊欄位不可與 upper／lower 併用（DEF 驗證）
+            pos_mod.set_enabled(p, True)
         else:
-            p["enabled"] = False
+            pos_mod.set_enabled(p, False)  # 停用的探頭位置一併改為未定（PDT-03），否則設定頁會判定為錯誤
 
 
 def effective_views(devices, names, positions):
