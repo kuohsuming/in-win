@@ -60,6 +60,7 @@ class MemoryStore:
         self.inspections: dict[str, tuple[dict, list[dict]]] = {}  # serial → (主檔, 明細)
         self.calibrations: list[dict] = []
         self.names: Names | None = None  # plate_position_name（POS-03）；None 表示沒有資料
+        self.parts: dict[str, list[dict]] = {}  # part_tolerance（PNO-01）：料號 → 位置上下限
 
     def _check(self):
         if not self.available:
@@ -123,6 +124,36 @@ class MemoryStore:
             self._check()
             d = self._rows[mac]
             d.hidden, d.hidden_at = hidden, (datetime.now() if hidden else None)
+
+    # 允收料號（PNO-01、PNO-04、PNO-06）
+    def list_parts(self) -> list[str]:
+        with self._lock:
+            self._check()
+            return sorted(self.parts, key=str)
+
+    def load_part(self, name: str) -> list[dict] | None:
+        with self._lock:
+            self._check()
+            p = self.parts.get(name)
+            return [dict(x) for x in p] if p is not None else None
+
+    def load_all_parts(self) -> dict[str, list[dict]]:
+        with self._lock:
+            self._check()
+            return {n: [dict(x) for x in p] for n, p in self.parts.items()}
+
+    def part_exists(self, name: str) -> bool:
+        with self._lock:
+            self._check()
+            return name in self.parts
+
+    def save_parts(self, mapping: dict) -> int:
+        """upsert 料號（PNO-04 儲存／另存、PNO-06 匯入）；不刪除未列料號。回傳寫入筆數。"""
+        with self._lock:
+            self._check()
+            for name, positions in mapping.items():
+                self.parts[name] = [dict(x) for x in positions]
+            return len(mapping)
 
     @contextlib.contextmanager
     def transaction(self):
@@ -383,6 +414,61 @@ class MySQLStore:
         with self._cursor() as cur:
             cur.execute("UPDATE lan_device SET hidden = %s, hidden_at = IF(%s, NOW(3), NULL)"
                         " WHERE mac = %s", (int(hidden), int(hidden), mac))
+
+    # 允收料號（PNO-01、PNO-04、PNO-06）
+    def _read_parts(self, sql, args=()):
+        """查詢 part_tolerance；資料表尚未建立（MySQL 1146，升級後還沒跑 sql/in-win.sql）時回傳 None。"""
+        import pymysql
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, args)
+                return cur.fetchall()
+        except pymysql.MySQLError as exc:
+            if exc.args and exc.args[0] == 1146:
+                log.warning("資料表 part_tolerance 不存在（請執行 sql/in-win.sql），料號功能暫無資料")
+                return None
+            raise StoreError(f"資料庫操作失敗：{exc}") from exc
+        finally:
+            conn.close()
+
+    def list_parts(self) -> list[str]:
+        rows = self._read_parts("SELECT part_no FROM part_tolerance ORDER BY part_no")
+        return [r[0] for r in rows] if rows is not None else []
+
+    def load_part(self, name: str) -> list[dict] | None:
+        rows = self._read_parts("SELECT positions FROM part_tolerance WHERE part_no = %s", (name,))
+        if not rows:
+            return None
+        return json.loads(rows[0][0]) if rows[0][0] else []
+
+    def load_all_parts(self) -> dict[str, list[dict]]:
+        rows = self._read_parts("SELECT part_no, positions FROM part_tolerance")
+        return {r[0]: (json.loads(r[1]) if r[1] else []) for r in rows} if rows else {}
+
+    def part_exists(self, name: str) -> bool:
+        return bool(self._read_parts("SELECT 1 FROM part_tolerance WHERE part_no = %s", (name,)))
+
+    def save_parts(self, mapping: dict) -> int:
+        """upsert 料號（PNO-04 儲存／另存、PNO-06 匯入）；不刪除未列料號；資料表未建立時給升級提示。"""
+        if not mapping:
+            return 0
+        import pymysql
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO part_tolerance (part_no, positions, updated_at)"
+                    " VALUES (%s, %s, NOW(3)) AS n"
+                    " ON DUPLICATE KEY UPDATE positions = n.positions, updated_at = n.updated_at",
+                    [(name, json.dumps(positions, ensure_ascii=False)) for name, positions in mapping.items()])
+            conn.commit()
+            return len(mapping)
+        except pymysql.MySQLError as exc:
+            conn.rollback()
+            raise StoreError(_write_error(exc)) from exc
+        finally:
+            conn.close()
 
     @contextlib.contextmanager
     def transaction(self):

@@ -198,13 +198,12 @@ class SettingsDialogTest(UiBase):
         self.assertEqual((d.probe_table.cellWidget(1, P_UP).value(),
                           d.probe_table.cellWidget(1, P_LO).value()), (0.5, -0.1))
 
-    def test_free_limit_locked_on(self):  # JDG-06 rev3：上下限固定自己輸入、勾選框預設勾且鎖定
+    def test_free_limit_locked_on(self):  # JDG-06（2026-12-02）：移除勾選框、上下限一律為輸入框
         from PySide6.QtWidgets import QDoubleSpinBox
         d = self.dlg
         d.select("00:01:FC:DE:3A:76")
         from flatness.ui.settings_dialog import P_UP, P_LO
-        self.assertTrue(d.chk_free_limits.isChecked())                       # 預設打勾
-        self.assertFalse(d.chk_free_limits.isEnabled())                      # disabled、不能變更
+        self.assertFalse(hasattr(d, "chk_free_limits"))                      # 「自己輸入上下限」勾選框已移除
         up = d.probe_table.cellWidget(0, P_UP)
         self.assertIsInstance(up, QDoubleSpinBox)                            # 一律輸入框
         self.assertIsInstance(d.probe_table.cellWidget(0, P_LO), QDoubleSpinBox)

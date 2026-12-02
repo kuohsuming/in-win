@@ -480,12 +480,7 @@ class SettingsDialog(QDialog):
         hdr.addWidget(_label("已安裝的探頭（探頭 ID 依放大器串接順序自動編號 1～N；第幾排、第幾點為探頭在板子下方的位置）",
                              "label", True))
         hdr.addStretch()
-        self.chk_free_limits = QCheckBox("自己輸入上下限")  # JDG-06 rev3：固定勾選且鎖定（上下限一律輸入框）
-        self.chk_free_limits.setChecked(True)
-        self.chk_free_limits.setEnabled(False)
-        self.chk_free_limits.setToolTip("上限、下限固定為輸入框，可填 −50～50 mm（最細 0.1 mm）")
-        self.chk_free_limits.toggled.connect(self._on_limit_mode)
-        hdr.addWidget(self.chk_free_limits)
+        # JDG-06（2026-12-02 PO）：移除「自己輸入上下限」勾選框；上下限一律為輸入框（free_limits 固定 True）
         pb.addLayout(hdr)
         pt = self.probe_table = QTableWidget(0, 9)
         pt.setHorizontalHeaderLabels(("探頭 ID", "啟用", "位置名稱", "第幾排", "第幾點", "校準", "", "上限", "下限"))
@@ -850,7 +845,6 @@ class SettingsDialog(QDialog):
         self._render_info()
         self.status_box.setCurrentIndex(STATUS_ORDER.index(d.status))
         self.status_box.setEnabled(not self.read_only)
-        self.chk_free_limits.setEnabled(False)               # JDG-06 rev3：鎖定、不能變更
         self.status_help.setText(STATUS_HELP[d.status])
         dl = d.is_dl_en1
         cfg = d.config or {}

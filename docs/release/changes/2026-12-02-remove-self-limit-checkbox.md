@@ -8,6 +8,7 @@
 - 畫面設計規格 `docs/ui/screen-design-spec.md`（已安裝的探頭列）：上限/下限欄改述為「一律為輸入框」，移除勾選框與下拉模式描述。
 - PNO 原型 `docs/pm/part-number-tolerance/prototype.html`：模式切換列不再顯示該勾選框。
 
-## 待辦（實作）
+## 實作
 
-- App「設備設定」探頭清單 UI 移除該勾選框（上下限輸入框維持現狀）；勾選框本就不入庫，無資料遷移。
+- `app/flatness/ui/settings_dialog.py`：移除「自己輸入上下限」勾選框建立與 render 時的 setEnabled；`free_limits` 固定 True → 上下限一律為輸入框。勾選框本就不入庫，無資料遷移。
+- `tests/test_ui.py`：`test_free_limit_locked_on` 改為驗證勾選框已移除、上下限為 QDoubleSpinBox（offscreen 90 passed）。
