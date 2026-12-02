@@ -280,6 +280,101 @@ class SettingsDialogTest(UiBase):
         self.assertEqual(self.be.active_part, "")
         self.assertTrue(d.btn_manual.isChecked())
 
+    def test_part_import_aborts_on_unsupported(self):  # PNO-06：含本機沒有的位置 → 整批中止、不寫入
+        from unittest import mock
+        from flatness import partno
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions()                               # 機台位置 (1,1)(1,2)(2,1)(2,2)
+        f = os.path.join(tempfile.mkdtemp(), "in.xlsx")
+        partno.write_xlsx(f, {"G板": [{"row": 9, "point": 9, "upper": 0.2, "lower": -0.2}]})
+        self.warnings.clear()
+        with mock.patch.object(sd, "pick_path", lambda *a, **k: f):
+            d._part_import()
+        self.assertTrue(self.warnings)
+        self.assertIn("中止", self.warnings[-1])             # 整批拒絕
+        self.assertIn("G板", self.warnings[-1])              # 只列不支援料號
+        self.assertEqual(self.store.list_parts(), [])        # 未寫入任何料號
+
+    def test_part_import_overwrite(self):  # PNO-06：已存在料號彙總問 → 全部覆蓋
+        from unittest import mock
+        from flatness import partno
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.1, "lower": -0.1}]})
+        f = os.path.join(tempfile.mkdtemp(), "in.xlsx")
+        partno.write_xlsx(f, {"A板": [{"row": 1, "point": 1, "upper": 0.4, "lower": -0.4}],   # 覆蓋
+                              "B板": [{"row": 2, "point": 1, "upper": 0.2, "lower": -0.2}]})   # 新增
+        with mock.patch.object(sd, "pick_path", lambda *a, **k: f), \
+             mock.patch.object(sd, "show_message", lambda *a, **k: 2):                         # 全部覆蓋
+            d._part_import()
+        self.assertEqual(sorted(self.store.list_parts()), ["A板", "B板"])
+        self.assertEqual(self.store.load_part("A板")[0]["upper"], 0.4)                         # 已覆蓋
+
+    def test_part_import_keep_existing(self):  # PNO-06：已存在料號 → 保留現有、仍寫新料號
+        from unittest import mock
+        from flatness import partno
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions()
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.1, "lower": -0.1}]})
+        f = os.path.join(tempfile.mkdtemp(), "in.xlsx")
+        partno.write_xlsx(f, {"A板": [{"row": 1, "point": 1, "upper": 0.4, "lower": -0.4}],
+                              "B板": [{"row": 2, "point": 1, "upper": 0.2, "lower": -0.2}]})
+        with mock.patch.object(sd, "pick_path", lambda *a, **k: f), \
+             mock.patch.object(sd, "show_message", lambda *a, **k: 1):                         # 保留現有
+            d._part_import()
+        self.assertEqual(self.store.load_part("A板")[0]["upper"], 0.1)                         # 保留舊值
+        self.assertIn("B板", self.store.list_parts())                                          # 新料號仍寫入
+
+    def test_part_import_rejects_bad_file(self):  # PNO-06 第一道：格式不合 → 告警、不寫入
+        from unittest import mock
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        f = os.path.join(tempfile.mkdtemp(), "bad.xlsx")
+        with open(f, "w") as fh:
+            fh.write("this is not a real xlsx")
+        self.warnings.clear()
+        with mock.patch.object(sd, "pick_path", lambda *a, **k: f):
+            d._part_import()
+        self.assertTrue(self.warnings)
+        self.assertIn("不合法", self.warnings[-1])
+        self.assertEqual(self.store.list_parts(), [])
+
+    def test_part_export_writes_selected(self):  # PNO-06：只匯出勾選的料號 → 檔案可讀回
+        from unittest import mock
+        from flatness import partno
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}],
+                               "B板": [{"row": 2, "point": 1, "upper": 0.2, "lower": -0.2}]})
+        f = os.path.join(tempfile.mkdtemp(), "out.xlsx")
+        with mock.patch.object(d, "_pick_export_parts", lambda names: ["A板"]), \
+             mock.patch.object(sd, "pick_path", lambda *a, **k: f):
+            d._part_export()
+        back = partno.read_xlsx(f)
+        self.assertEqual(list(back), ["A板"])                # 只含勾選的
+        self.assertEqual(back["A板"][0]["upper"], 0.3)
+
+    def test_export_picker_defaults_unchecked(self):  # PNO-06：選取器預設全不勾（數百料號不逐一按掉）
+        from unittest import mock
+        from PySide6.QtWidgets import QDialog, QListWidget
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        seen = {}
+
+        def fake_exec(dlg):
+            lst = dlg.findChild(QListWidget)
+            seen["states"] = [lst.item(i).checkState() for i in range(lst.count())]
+            lst.item(0).setCheckState(Qt.Checked)            # 使用者勾第一個再匯出
+            return QDialog.Accepted
+
+        with mock.patch.object(sd.QDialog, "exec", fake_exec):
+            chosen = d._pick_export_parts(["A板", "B板", "C板"])
+        self.assertEqual(seen["states"], [Qt.Unchecked, Qt.Unchecked, Qt.Unchecked])  # 預設全不勾
+        self.assertEqual(chosen, ["A板"])
+
     def test_lower_above_upper_blocks_save(self):  # JDG-06-A3
         d = self.dlg
         d.select("00:01:FC:DE:3A:76")

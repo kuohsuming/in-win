@@ -1068,7 +1068,11 @@ class SettingsDialog(QDialog):
         return out
 
     def _pos_text(self, p):
-        return f"{self.names.row(p['row'])}·{self.names.point(p['point'])}"
+        # 超出機台名稱格時退回純文字（匯入告警可能列到機台沒有的位置，不可因此崩潰）
+        try:
+            return f"{self.names.row(p['row'])}·{self.names.point(p['point'])}"
+        except (IndexError, TypeError):
+            return f"第{p['row']}排·第{p['point']}點"
 
     def _part_refresh(self):
         if not hasattr(self, "part_combo"):
