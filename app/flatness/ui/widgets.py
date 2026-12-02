@@ -5,7 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow, QPushButton, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from .theme import C
@@ -196,13 +197,69 @@ def show_message(origin: QWidget, text: str, *, title: str = "設備設定", but
         backdrop.deleteLater()
 
 
+class TextInputDialog(QDialog):
+    """文字輸入框：與訊息框相同，嵌入遮罩並置於主畫面中央（UI-09）。Enter 確定、Esc 取消。"""
+
+    def __init__(self, title: str, label: str, text: str = "", placeholder: str = ""):
+        super().__init__(None, Qt.Dialog | Qt.FramelessWindowHint)
+        self.setObjectName("message")
+        self.setStyleSheet(f"#message {{ background:{C['panel']}; border:2px solid {C['ink-2']}; border-radius:8px; }}")
+        self.setFixedWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(14)
+        head = QLabel(title)
+        head.setObjectName("h1")
+        lay.addWidget(head)
+        lay.addWidget(QLabel(label))
+        self.edit = QLineEdit(text)
+        self.edit.setPlaceholderText(placeholder)
+        self.edit.setMinimumHeight(34)
+        self.edit.returnPressed.connect(lambda: self.done(2))
+        lay.addWidget(self.edit)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("取消")
+        ok = QPushButton("確定")
+        ok.setProperty("kind", "primary")
+        ok.setDefault(True)
+        for b, r in ((cancel, 1), (ok, 2)):
+            b.setMinimumWidth(110)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, r=r: self.done(r))
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.edit.setFocus()
+
+
+def ask_text(origin: QWidget, label: str, *, title: str = "設備設定", text: str = "",
+             placeholder: str = "") -> str | None:
+    """在主畫面中央顯示文字輸入框，回傳輸入字串（已去頭尾空白）；取消或留空回傳 None。"""
+    win = origin.window()
+    host = win.centralWidget() if isinstance(win, QMainWindow) else win
+    backdrop = Backdrop(host)
+    dlg = TextInputDialog(title, label, text, placeholder)
+    backdrop.host(dlg)
+    try:
+        if dlg.exec() != 2:
+            return None
+        value = dlg.edit.text().strip()
+        return value or None
+    finally:
+        backdrop.release()
+        backdrop.deleteLater()
+
+
 def pick_path(parent: QWidget, title: str, start: str, *, mode: str = "open", name_filter: str = "") -> str | None:
     """選檔／存檔／選資料夾（mode："open"、"save"、"dir"）；取消回傳 None。
 
     不用系統（GTK／portal）視窗：App 全螢幕時系統視窗會被擋在後面，看不到也關不掉，整個 App 像卡住
-    （2026-10-07 實測）。改用 Qt 內建視窗並固定在最上層。
+    （2026-10-07 實測）。改用 Qt 內建視窗，並與其他對話框一樣嵌入遮罩置於畫面中央（UI-09）。
     """
-    dlg = QFileDialog(parent, title, start)
+    win = parent.window()
+    host = win.centralWidget() if isinstance(win, QMainWindow) else win
+    backdrop = Backdrop(host)
+    dlg = QFileDialog(None, title, start)
     dlg.setOption(QFileDialog.DontUseNativeDialog, True)
     if mode == "dir":
         dlg.setFileMode(QFileDialog.Directory)
@@ -214,8 +271,14 @@ def pick_path(parent: QWidget, title: str, start: str, *, mode: str = "open", na
         dlg.setFileMode(QFileDialog.ExistingFile)
     if name_filter:
         dlg.setNameFilter(name_filter)
-    dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-    dlg.resize(900, 600)
-    if dlg.exec() != QDialog.Accepted or not dlg.selectedFiles():
-        return None
-    return dlg.selectedFiles()[0]
+    # fit()：遮罩會呼叫它依可用空間定大小（沒有它會被 adjustSize 縮成最小）
+    dlg.fit = lambda d=dlg, b=backdrop: d.resize(max(560, min(900, b.width() - 48)),
+                                                 max(380, min(620, b.height() - 48)))
+    backdrop.host(dlg)
+    try:
+        if dlg.exec() != QDialog.Accepted or not dlg.selectedFiles():
+            return None
+        return dlg.selectedFiles()[0]
+    finally:
+        backdrop.release()
+        backdrop.deleteLater()

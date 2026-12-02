@@ -220,9 +220,11 @@ class SettingsDialogTest(UiBase):
         self.assertEqual(by_mac(self.store.load())["00:01:FC:DE:3A:76"].config["probes"][0]["upper"], 0.3)
 
     def _give_positions(self, cells=((1, 1), (1, 2), (2, 1), (2, 2)), upper=0.2, lower=-0.2):
+        """機台本來就設成這些位置（同步 original，不算未儲存變更）。"""
         mac = sample_devices()[0].mac
         for p, (r, pt) in zip(self.dlg.work[mac].config["probes"], cells):
             p["row"], p["point"], p["upper"], p["lower"] = r, pt, upper, lower
+        self.dlg.original = {m: d.copy() for m, d in self.dlg.work.items()}
 
     def test_part_bar_subset_and_activate(self):  # PNO-02／03：料號列載入、子集檢查、生效
         d = self.dlg
@@ -231,7 +233,8 @@ class SettingsDialogTest(UiBase):
                                "F板": [{"row": 3, "point": 1, "upper": 0.2, "lower": -0.2}]})
         d._part_refresh()
         self.assertEqual([d.part_combo.itemText(i) for i in range(d.part_combo.count())], ["A板", "F板"])
-        self.assertIn("手動設定", d.part_active_label.text())
+        self.assertTrue(d.btn_manual.isChecked())            # 手動模式：分段按下表達，右側狀態留白（不重複）
+        self.assertEqual(d.part_active_label.text(), "")
         d.part_combo.setCurrentText("F板")            # 位置 (3,1) 機台沒有 → 擋下、不生效
         self.warnings.clear()
         d._part_load()
@@ -250,6 +253,16 @@ class SettingsDialogTest(UiBase):
         self.assertEqual(len(poss), 4)
         self.assertIn({"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}, poss)
 
+    def test_part_saveas_prompts_and_saves(self):  # PNO-04：另存為料號用置中輸入框，存入料號表
+        from unittest import mock
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        self._give_positions(upper=0.3, lower=-0.1)
+        with mock.patch.object(sd, "ask_text", lambda *a, **k: "型號-A"):
+            d._part_saveas()
+        self.assertIn("型號-A", self.store.list_parts())
+        self.assertEqual(self.store.load_part("型號-A")[0]["upper"], 0.3)
+
     def test_part_save_requires_active(self):  # PNO-04：儲存回料號需有生效料號
         d = self.dlg
         self._give_positions()
@@ -267,9 +280,11 @@ class SettingsDialogTest(UiBase):
         self._give_positions()
         self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}]})
         d._part_refresh()
+        self.assertTrue(d.part_panel.isHidden())             # 手動模式：料號列隱藏
         d.part_combo.setCurrentText("A板")
-        d._set_part_mode(True)
+        d._set_part_mode(True)                               # 切到料號設定：顯示料號列並直接載入選取那筆
         self.assertTrue(d.part_mode)
+        self.assertFalse(d.part_panel.isHidden())
         self.assertEqual(self.be.active_part, "A板")
         self.assertTrue(d.btn_partmode.isChecked())
         d._update_buttons()                                  # 料號模式：裝置「儲存」停用、提示改走儲存回料號
@@ -279,6 +294,30 @@ class SettingsDialogTest(UiBase):
         self.assertFalse(d.part_mode)
         self.assertEqual(self.be.active_part, "")
         self.assertTrue(d.btn_manual.isChecked())
+        self.assertTrue(d.part_panel.isHidden())             # 切回手動：料號列再度隱藏
+
+    def test_part_mode_warns_on_unsaved(self):  # 有未存的裝置編輯 → 切到料號設定先確認；取消則保留編輯
+        from unittest import mock
+        from flatness.ui import settings_dialog as sd
+        d = self.dlg
+        d.select("00:01:FC:DE:3A:76")
+        self.type(d.name_edit, "改過的名稱")
+        self.assertTrue(d.is_dirty())
+        with mock.patch.object(sd, "show_message", lambda *a, **k: 0):   # 按「取消」
+            d._set_part_mode(True)
+        self.assertFalse(d.part_mode)                        # 留在手動設定
+        self.assertTrue(d.part_panel.isHidden())
+        self.assertTrue(d.is_dirty())                        # 未存的裝置編輯仍在
+        self.assertEqual(d.name_edit.text(), "改過的名稱")
+
+    def test_part_mode_exit_without_load_keeps_edits(self):  # 進了料號設定但沒料號可載 → 切回手動不重讀
+        d = self.dlg
+        d.select("00:01:FC:DE:3A:76")
+        d._set_part_mode(True)                               # 清單是空的 → 不會載入任何料號
+        self.assertEqual(self.be.active_part, "")
+        self.type(d.name_edit, "改過的名稱")
+        d._set_part_mode(False)
+        self.assertEqual(d.name_edit.text(), "改過的名稱")    # 沒有 overlay 要還原，不該重讀
 
     def test_part_import_aborts_on_unsupported(self):  # PNO-06：含本機沒有的位置 → 整批中止、不寫入
         from unittest import mock
@@ -404,8 +443,9 @@ class SettingsDialogTest(UiBase):
         seen = []
 
         def fake_exec(dlg):
+            # 不用系統視窗，且嵌入遮罩內（置中、擋住底下）＝不會被全螢幕的 App 蓋住
             seen.append((dlg.windowTitle(), dlg.testOption(widgets.QFileDialog.DontUseNativeDialog),
-                         bool(dlg.windowFlags() & Qt.WindowStaysOnTopHint), dlg.acceptMode()))
+                         isinstance(dlg.parentWidget(), widgets.Backdrop), dlg.acceptMode()))
             return widgets.QDialog.Rejected
         with mock.patch.object(widgets.QFileDialog, "exec", fake_exec):
             self.dlg._import()                            # 匯入…
@@ -701,7 +741,7 @@ class SettingsDialogTest(UiBase):
         d.ip_edit.editingFinished.emit()
         pump(self.app, 0.1)
         self.assertEqual(self.probes, [])
-        self.assertEqual(d.ip_note.text(), "使用中的 IP，未變更")
+        self.assertEqual(d.ip_note.text(), "")   # 使用中、未變更：不再顯示說明（2026-12-02 PO）
 
     def test_hide_writes_immediately_and_blocked_for_live(self):  # DSC-13
         d = self.dlg

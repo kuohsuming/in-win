@@ -16,10 +16,10 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QTextDocument
+from PySide6.QtGui import QFontMetrics, QGuiApplication, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
-    QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QHeaderView, QInputDialog, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QAbstractSpinBox, QDoubleSpinBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QStyle, QStyledItemDelegate,
     QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
@@ -29,7 +29,7 @@ from .. import bootp, bootp_watch, calibrate, definition, lan, netinfo, partno, 
 from ..lan import DL_STATUSES, LIVE, MAINT, OTHER, RETIRED, STATUS_NAME, STATUS_SHORT, UNCLASSIFIED
 from ..store import StoreError
 from .theme import C, tag_style
-from .widgets import Backdrop, MessageDialog, Toast, pick_path, show_message
+from .widgets import Backdrop, MessageDialog, Toast, ask_text, pick_path, show_message
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ SHOW_REPLACE = False  # 「替換…」區塊暫時隱藏（PO 2026-10-15）；�
 STATUS_ORDER = (UNCLASSIFIED, LIVE, MAINT, RETIRED, OTHER)
 STATUS_HELP = {
     UNCLASSIFIED: "新偵測到、尚未確認身分。不配發 IP、不顯示在主畫面，紀錄保留在清單中。",
-    LIVE: "配發固定 IP，連線讀取探頭，並顯示在主畫面。",
+    LIVE: "",   # 使用中為正常狀態，不再顯示說明（2026-12-02 PO）
     MAINT: "暫時不使用（例如送修）。主畫面保留該台的探頭並標示「維修中」，但不連線、不量測、不影響判定；保留設定與 IP 配發，第幾台、名稱、探頭位置與 IP 仍保留給它。",
     RETIRED: "已不再使用。不配發 IP、不顯示在主畫面；保留最後的設定供查詢，key、名稱與 IP 讓給其他設備。",
     OTHER: "不是 DL-EN1 的設備（例如協同合作設備、筆電）。只能設定 IP，留空表示不配發。",
@@ -477,46 +477,85 @@ class SettingsDialog(QDialog):
         pb = QVBoxLayout(self.probe_box)
         pb.setContentsMargins(0, 0, 0, 0)
         pb.setSpacing(6)
-        hdr = QHBoxLayout()
-        hdr.addWidget(_label("已安裝的探頭（探頭 ID 依放大器串接順序自動編號 1～N；第幾排、第幾點為探頭在板子下方的位置）",
-                             "label", True))
-        hdr.addStretch()
-        # JDG-06（2026-12-02 PO）：移除「自己輸入上下限」勾選框；上下限一律為輸入框（free_limits 固定 True）
-        pb.addLayout(hdr)
-        # 允收料號（PNO-02／04／06）：選用生效、另存、匯入匯出
-        partbar = QHBoxLayout()
-        partbar.addWidget(_label("判定依據", "label"))
+        # 允收料號（PNO-02／04／06）版面對齊 docs/pm/part-number-tolerance/prototype.html：
+        # ①模式切換列（裸排、無底色）：連體分段開關在左，匯入／匯出靠右（.seg／.iobtns）
+        moderow = QHBoxLayout()
+        seg = QFrame()                        # .seg：外框圓角、兩顆零間距無邊框、選中填深色
+        seg.setObjectName("modeseg")
+        seg.setStyleSheet(f"#modeseg {{ border:1.5px solid {C['ink-2']}; border-radius:0;"
+                          f" background:{C['panel-2']}; }}")
+        segl = QHBoxLayout(seg)
+        segl.setContentsMargins(0, 0, 0, 0)
+        segl.setSpacing(0)
         self.btn_manual = QPushButton("手動設定")      # PNO-02 模式切換
         self.btn_partmode = QPushButton("料號設定")
+        # 直角：深色塊填滿到邊不留缺口；選中時分隔線融入深色；未選滑過給淡底提示可按
+        _seg_base = (f"border:0;border-radius:0;padding:8px 16px;font-weight:700;font-size:15px;"
+                     f"background:transparent;color:{C['ink-2']};")
+        _seg_on = f"background:{C['ink']};color:{C['panel']};"
+        _seg_hover = f"background:{C['line']};color:{C['ink']};"
+        self.btn_manual.setStyleSheet(
+            f"QPushButton{{{_seg_base}}}"
+            f"QPushButton:hover:!checked{{{_seg_hover}}}"
+            f"QPushButton:checked{{{_seg_on}}}")
+        self.btn_partmode.setStyleSheet(
+            f"QPushButton{{{_seg_base}border-left:1.5px solid {C['ink-2']};}}"
+            f"QPushButton:hover:!checked{{{_seg_hover}}}"
+            f"QPushButton:checked{{{_seg_on}border-left-color:{C['ink']};}}")
         grp = QButtonGroup(self)
         for b in (self.btn_manual, self.btn_partmode):
             b.setCheckable(True)
-            b.setProperty("kind", "small")
             b.setCursor(Qt.PointingHandCursor)
             grp.addButton(b)
-            partbar.addWidget(b)
+            segl.addWidget(b)
         self.btn_manual.setChecked(True)
         self.btn_manual.clicked.connect(lambda: self._set_part_mode(False))
         self.btn_partmode.clicked.connect(lambda: self._set_part_mode(True))
-        partbar.addSpacing(10)
-        partbar.addWidget(_label("料號", "label"))
-        self.part_combo = QComboBox()
-        self.part_combo.setMinimumWidth(170)
-        self.part_combo.setToolTip("依料號名稱排序；料號多時可捲動")
-        self.part_combo.currentTextChanged.connect(self._on_part_combo)
-        partbar.addWidget(self.part_combo)
-        self.btn_part_save = _btn("儲存回料號", "small", self._part_save)
-        self.btn_part_save.setToolTip("以目前各探頭的位置與上下限更新（覆蓋）目前生效的料號（PNO-04）")
-        self.btn_part_saveas = _btn("另存為料號", "small", self._part_saveas)
-        self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成新料號（PNO-04）")
+        moderow.addWidget(seg)
+        moderow.addStretch()
         self.btn_part_import = _btn("匯入料號", "small", self._part_import)
         self.btn_part_export = _btn("匯出料號", "small", self._part_export)
-        for b in (self.btn_part_save, self.btn_part_saveas, self.btn_part_import, self.btn_part_export):
-            partbar.addWidget(b)
-        partbar.addStretch()
+        moderow.addWidget(self.btn_part_import)
+        moderow.addWidget(self.btn_part_export)
+        pb.addLayout(moderow)
+        # ②料號選擇列 .pnrow：自己的淺灰圓角面板＝標籤＋下拉＋載入，生效料號狀態靠右（綠色粗體）
+        self.part_panel = QFrame()
+        self.part_panel.setObjectName("pnrow")
+        self.part_panel.setStyleSheet(f"#pnrow {{ background:{C['panel-2']}; border:1px solid {C['line']};"
+                                      f" border-radius:7px; }}")
+        partbar = QHBoxLayout(self.part_panel)
+        partbar.setContentsMargins(16, 10, 12, 10)   # 左內縮對齊上方分段開關的文字起點（框1＋16）
+        partbar.setSpacing(10)
+        part_lab = _label("料號", "label")
+        part_lab.setStyleSheet("font-weight:700;font-size:15px;")
+        partbar.addWidget(part_lab)
+        self.part_combo = QComboBox()
+        # 寬度放得下 15 個全形字（料號名稱長度上限）＋左右內距與下拉箭頭
+        self.part_combo.setMinimumWidth(QFontMetrics(self.part_combo.font()).horizontalAdvance("全" * 15) + 56)
+        self.part_combo.setStyleSheet(f"QComboBox {{ padding:7px 10px; border:1px solid {C['line']};"
+                                      f" border-radius:5px; background:{C['panel']}; }}"
+                                      f"QComboBox QAbstractItemView {{ background:{C['panel']};"
+                                      f" selection-background-color:{C['go-soft']}; selection-color:{C['ink']};"
+                                      f" outline:0; }}")
+        # 自訂樣式會讓預設 popup 不捲動；指定 QListView 並限制可見筆數，料號多時才會出現捲軸
+        self.part_combo.setView(QListView())
+        self.part_combo.setMaxVisibleItems(12)
+        self.part_combo.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.part_combo.setToolTip("依料號名稱排序；料號多時可捲動。選取後立即生效")
+        self.part_combo.currentTextChanged.connect(self._on_part_combo)   # 選取即載入，不需「載入」鍵
+        partbar.addWidget(self.part_combo)
+        # 生效料號狀態 .state：靠右、綠色粗體（固定佔位，切換模式時不留殘影）
         self.part_active_label = _label("", "note")
-        partbar.addWidget(self.part_active_label)
-        pb.addLayout(partbar)
+        self.part_active_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.part_active_label.setStyleSheet(f"color:{C['go']};font-weight:700;font-size:14px;")
+        partbar.addWidget(self.part_active_label, 1)
+        pb.addWidget(self.part_panel)
+        # 已安裝的探頭 標題（在料號面板下方）
+        hdr = QHBoxLayout()
+        hdr.addWidget(_label("已安裝的探頭", "label", True))
+        hdr.addStretch()
+        # JDG-06（2026-12-02 PO）：移除「自己輸入上下限」勾選框；上下限一律為輸入框（free_limits 固定 True）
+        pb.addLayout(hdr)
         pt = self.probe_table = QTableWidget(0, 9)
         pt.setHorizontalHeaderLabels(("探頭 ID", "啟用", "位置名稱", "第幾排", "第幾點", "校準", "", "上限", "下限"))
         pt.verticalHeader().hide()
@@ -537,6 +576,12 @@ class SettingsDialog(QDialog):
         prow.addWidget(self.btn_probe_add)
         prow.addWidget(self.btn_probe_del)
         prow.addStretch()
+        self.btn_part_saveas = _btn("另存為料號", "small", self._part_saveas)   # 底部（對齊原型）
+        self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成新料號（PNO-04）")
+        self.btn_part_save = _btn("儲存（回存料號）", "small", self._part_save)
+        self.btn_part_save.setToolTip("以目前各探頭的位置與上下限更新（覆蓋）目前生效的料號（PNO-04）")
+        prow.addWidget(self.btn_part_saveas)
+        prow.addWidget(self.btn_part_save)
         self.btn_names = QPushButton("版面設定 ✏️")  # 板子版面與排、點名稱區塊：預設隱藏，按下開啟／隱藏
         self.btn_names.setProperty("kind", "small")
         self.btn_names.setCheckable(True)
@@ -893,6 +938,7 @@ class SettingsDialog(QDialog):
         self.status_box.setCurrentIndex(STATUS_ORDER.index(d.status))
         self.status_box.setEnabled(not self.read_only)
         self.status_help.setText(STATUS_HELP[d.status])
+        self.status_help.setVisible(bool(STATUS_HELP[d.status]))   # 空說明（如使用中）不留空行
         dl = d.is_dl_en1
         cfg = d.config or {}
         for row, visible in ((1, dl), (2, dl), (3, dl or d.status == OTHER), (5, dl)):
@@ -1082,6 +1128,7 @@ class SettingsDialog(QDialog):
         except Exception as exc:
             log.warning("讀取料號清單失敗：%s", exc)
             names = []
+        names = sorted(names, key=str)      # 一律依名稱排序（DB collation 與 Python 排序可能不同）
         cur = self.part_combo.currentText()
         self.part_combo.blockSignals(True)
         self.part_combo.clear()
@@ -1096,15 +1143,18 @@ class SettingsDialog(QDialog):
         self.btn_part_save.setEnabled(bool(active) and editable)
         self.btn_part_saveas.setEnabled(editable)
         self.btn_part_import.setEnabled(editable)
+        self.part_combo.setEnabled(editable and bool(names))
         self._sync_mode_buttons()
-        self.part_active_label.setText(f"生效料號：{active}" if active else "判定依據：手動設定")
+        # 手動模式右側留白（左側「判定依據」標籤與按下的分段已表達，不重複）；料號模式顯示生效料號
+        self.part_active_label.setText(f"生效料號：{active}" if active else "")
 
     def _sync_mode_buttons(self):
         self.btn_manual.setChecked(not self.part_mode)
         self.btn_partmode.setChecked(self.part_mode)
+        self.part_panel.setVisible(self.part_mode)   # 手動設定隱藏料號列，料號設定才顯示
 
     def _set_part_mode(self, on: bool):
-        """切換手動／料號模式（PNO-02）。進入料號模式需選定料號並通過子集檢查。"""
+        """切換手動／料號模式（PNO-02）。料號模式顯示料號列，並以下拉目前選取的料號立即生效。"""
         if self.read_only:
             self._sync_mode_buttons()
             return
@@ -1112,23 +1162,38 @@ class SettingsDialog(QDialog):
             self._sync_mode_buttons()
             return
         if on:
-            if not self.part_combo.currentText().strip():
-                self._warn("請先選擇料號；若清單是空的，請先用「另存為料號」或「匯入料號」。")
+            # 料號會覆蓋表格上下限，未儲存的裝置變更會遺失 → 先確認（不然是無聲吃掉）
+            if self.is_dirty() and show_message(
+                    self, "目前設備設定有尚未儲存的變更。\n\n切到料號設定會套用料號的上下限，"
+                          "這些未儲存的變更將會遺失。要繼續嗎？",
+                    title="切換到料號設定", buttons=("取消", "捨棄變更並繼續"), primary=0, kind="warn") != 1:
                 self._sync_mode_buttons()
                 return
-            if not self._enter_part_mode(self.part_combo.currentText().strip()):
-                self._sync_mode_buttons()
-                return
-        else:
-            self._exit_part_mode()
+            self.part_mode = True            # 顯示料號列；下拉選取即載入
+            self._sync_mode_buttons()
+            self._part_refresh()
+            # 下拉已有選取時直接載入（再選同一筆不會觸發變更事件，故在此載入）
+            name = self.part_combo.currentText().strip()
+            if name:
+                self._enter_part_mode(name)
+            else:
+                self.toast.show_text("尚無料號，請先用「另存為料號」或「匯入料號」建立")
+            self._update_buttons()
+            return
+        self._exit_part_mode()
         self._sync_mode_buttons()
 
     def _on_part_combo(self, _text):
         if self.part_mode and self.part_combo.currentText().strip():   # 料號模式下換料號即重新套用
             self._enter_part_mode(self.part_combo.currentText().strip())
 
-    def _part_load(self):   # 保留名稱：以目前下拉選定的料號進入料號模式
-        self._set_part_mode(True)
+    def _part_load(self):
+        """把下拉目前選定的料號設為生效（子集檢查通過才套用）。"""
+        name = self.part_combo.currentText().strip()
+        if not name:
+            self._warn("請先選擇料號；若清單是空的，請先用「另存為料號」或「匯入料號」。")
+            return
+        self._enter_part_mode(name)
 
     def _enter_part_mode(self, name, quiet: bool = False) -> bool:
         """進入料號模式：子集檢查 → 生效 → 表格顯示該料號的上下限／啟用（可編輯）。回傳是否成功。"""
@@ -1163,8 +1228,16 @@ class SettingsDialog(QDialog):
         return True
 
     def _exit_part_mode(self):
-        """切回手動設定：清除生效料號、還原裝置設定到表格。"""
+        """切回手動設定：清除生效料號、還原裝置設定到表格。
+
+        未曾載入料號（只是切去看了料號列）就不重讀，否則會把使用者未儲存的裝置編輯一起丟掉。
+        """
+        had_active = bool(getattr(self.backend, "active_part", ""))
         self.part_mode = False
+        if not had_active:
+            self._part_refresh()
+            self._update_buttons()
+            return
         try:
             self.backend.set_active_part("")
         except Exception as exc:
@@ -1178,9 +1251,9 @@ class SettingsDialog(QDialog):
         except partno.PartError as exc:
             self._warn(f"目前設定無法存成料號：{exc}")
             return
-        name, ok = QInputDialog.getText(self, "另存為料號", "料號名稱：")
-        name = partno.clean_name(name)
-        if not ok or not name:
+        name = partno.clean_name(ask_text(self, "料號名稱：", title="另存為料號",
+                                          placeholder="輸入新料號名稱") or "")
+        if not name:
             return
         try:
             if self.backend.store.part_exists(name) and show_message(
@@ -1282,14 +1355,27 @@ class SettingsDialog(QDialog):
         self.toast.show_text(f"已匯出 {n} 個料號到 {path}")
 
     def _pick_export_parts(self, names):
-        """匯出選取器（PNO-06）：預設全不勾、可搜尋、全選／全不選；回傳勾選清單或 None（取消）。"""
-        dlg = QDialog(self)
-        dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        """匯出選取器（PNO-06）：預設全不勾、可搜尋、全選／全不選；回傳勾選清單或 None（取消）。
+
+        與其他對話框一致：無系統標題列、嵌入遮罩置於畫面中央（UI-09），不要跳在左上角不易發現。
+        """
+        backdrop = Backdrop(self)
+        dlg = QDialog(None, Qt.Dialog | Qt.FramelessWindowHint)
+        dlg.setObjectName("message")
+        dlg.setStyleSheet(f"#message {{ background:{C['panel']}; border:2px solid {C['ink-2']};"
+                          f" border-radius:8px; }}")
+        dlg.setFixedWidth(560)
         v = QVBoxLayout(dlg)
+        v.setContentsMargins(22, 18, 22, 18)
+        v.setSpacing(12)
+        head = QLabel("匯出料號")
+        head.setObjectName("h1")
+        v.addWidget(head)
         v.addWidget(_label("勾選要匯出的料號（預設全不勾；按「全選」＝全部匯出）", "label", True))
         bar = QHBoxLayout()
         search = QLineEdit()
         search.setPlaceholderText("搜尋料號名稱…")
+        search.setMinimumHeight(34)
         btn_all = QPushButton("全選")
         btn_none = QPushButton("全不選")
         bar.addWidget(search, 1)
@@ -1297,12 +1383,15 @@ class SettingsDialog(QDialog):
         bar.addWidget(btn_none)
         v.addLayout(bar)
         lst = QListWidget()
+        lst.setMinimumHeight(320)             # 清單佔滿，料號多時捲動
+        lst.setStyleSheet(f"QListWidget {{ background:{C['panel']}; border:1px solid {C['line']};"
+                          f" border-radius:6px; }} QListWidget::item {{ padding:5px 4px; }}")
         for n in names:
             it = QListWidgetItem(n)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Unchecked)
             lst.addItem(it)
-        v.addWidget(lst)
+        v.addWidget(lst, 1)
         search.textChanged.connect(
             lambda q: [lst.item(i).setHidden(bool(q.strip()) and q.strip() not in lst.item(i).text())
                        for i in range(lst.count())])
@@ -1318,12 +1407,18 @@ class SettingsDialog(QDialog):
         ok.setProperty("kind", "primary")
         cancel.clicked.connect(dlg.reject)
         ok.clicked.connect(dlg.accept)
-        foot.addWidget(cancel)
-        foot.addWidget(ok)
+        for b in (cancel, ok):
+            b.setMinimumWidth(110)
+            b.setCursor(Qt.PointingHandCursor)
+            foot.addWidget(b)
         v.addLayout(foot)
-        dlg.resize(380, 440)
-        if dlg.exec() != QDialog.Accepted:
-            return None
+        backdrop.host(dlg)                    # 嵌入遮罩、置中
+        try:
+            if dlg.exec() != QDialog.Accepted:
+                return None
+        finally:
+            backdrop.release()
+            backdrop.deleteLater()
         chosen = [lst.item(i).text() for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked]
         if not chosen:
             self._warn("沒有勾選任何料號。")
@@ -1551,7 +1646,7 @@ class SettingsDialog(QDialog):
         elif not d.ipv4:
             text = "留空表示不配發 IP。" if d.status == OTHER else ""
         elif not self._needs_probe(d):
-            text = "使用中的 IP，未變更"
+            text = ""   # 使用中的 IP、未變更：不再顯示說明（2026-12-02 PO）
         elif check and check[0] == d.ipv4:
             text = check[2]
             color = {"checking": C["ink-2"], "ok": C["go"], "taken": C["warn"], "warn": C["warn"]}[check[1]]
@@ -1559,6 +1654,7 @@ class SettingsDialog(QDialog):
         else:
             text = "尚未檢查網路上是否已有設備使用此 IP（離開欄位後自動檢查）"
         self.ip_note.setText(text)
+        self.ip_note.setVisible(bool(text))   # 空說明不留空行
         self.ip_note.setStyleSheet(f"font-size:13px;color:{color};{'font-weight:700;' if bold else ''}")
 
     def _problems(self) -> list:
@@ -1653,7 +1749,7 @@ class SettingsDialog(QDialog):
         # 儲存鍵只跟設定變更走，與偵測（探索、ARP 探測）無關；設定有錯時按下才列出錯誤（EDT-03）
         self.btn_save.setEnabled(dirty and not self.part_mode)   # 料號模式：裝置「儲存」停用（PNO-05 不寫 dl_en1_config）
         if self.part_mode:
-            reason = "料號模式：裝置「儲存」已停用，請用「儲存回料號」寫入料號表"
+            reason = "料號模式：裝置「儲存」已停用，請用「儲存（回存料號）」寫入料號表"
         else:
             reason = self._save_blocked_reason() if dirty else ""
         self.save_hint.setText(reason)
