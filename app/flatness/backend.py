@@ -27,6 +27,7 @@ class Backend(QObject):
     bootp_state = Signal(bool, str)    # dnsmasq 執行中？、原因（DSC-07「BOOTP 服務停止」）
     db_state = Signal(bool)            # 探索寫入資料庫是否正常（DSC-05）
     bootp_refusals = Signal()          # 使用中／維修中設備的 BOOTP 拒絕狀態有變更（DSC-23）
+    active_part_changed = Signal()     # 生效料號切換（PNO-02）：主畫面更新 badge 與版面
 
     def __init__(self, cfg: Config, store, files: sync.Files, dnsmasq_cmd=None, *,
                  simulate: bool = False, equip_net: ipaddress.IPv4Interface | None = None,
@@ -37,8 +38,12 @@ class Backend(QObject):
         self._equip_net = equip_net
         self._probe = probe or netinfo.probe
         self.startup_result: sync.StartupResult | None = None
-        self.definition: dict = {"version": 1, "dl_en1": []}   # 連線用（只含使用中）
-        self.layout: dict = self.definition                    # 主畫面版面（使用中 ＋ 維修中）
+        self.definition: dict = {"version": 1, "dl_en1": []}   # 連線用（只含使用中）；已套生效料號 overlay
+        self.layout: dict = self.definition                    # 主畫面版面（使用中 ＋ 維修中）；已套生效料號 overlay
+        self._base_definition = self.definition                # 手動設定基準（未套料號），供切回手動還原
+        self._base_layout = self.layout
+        self.active_part: str = ""                             # 生效料號（PNO-02）；"" 為手動設定模式
+        self._active_positions: list | None = None
         self.names = positions.Names.default()                 # 排名稱與點名稱（POS-03）
         self.bootp_ok = True
         self.bootp_reason = ""
@@ -72,11 +77,14 @@ class Backend(QObject):
             net = self.cfg.fallback_net
             log.warning("設備網卡 %s 沒有 IPv4 位址，設備網段改用設定檔的 %s", self.cfg.equip_if, net.network)
         r = sync.startup(self.store, self.files, net)
-        self.startup_result, self.definition, self.layout = r, r.definition, r.layout
+        self.startup_result = r
+        self._base_definition, self._base_layout = r.definition, r.layout
         self.names = r.names or positions.Names.default()
         self._db_ok = r.db_ok
         if r.devices is not None:
             self._cache = r.devices
+        self._load_active_part()      # PNO-02：重開機後記住生效料號
+        self._refresh_effective()
         self._watch_layout()
         if not self.simulate:
             self._recorder.start()
@@ -178,8 +186,10 @@ class Backend(QObject):
         """names：排名稱與點名稱有變更時才傳入（POS-03）；None 表示不變。"""
         restart = self.dnsmasq.restart if self.dnsmasq.command else None
         result = sync.apply(self.store, self.files, self.equip_net(), old, new, restart, summary, deleted, names)
-        self.definition, self.layout = result.definition, result.layout
+        self._base_definition, self._base_layout = result.definition, result.layout
         self.names = result.names or self.names
+        self._cache = list(new)
+        self._refresh_effective()     # 設定變更後重套生效料號 overlay（PNO）
         self._watch_layout()
         self.bootp_refusals.emit()
         return result
@@ -206,8 +216,43 @@ class Backend(QObject):
         return self.cfg.check_password(password)
 
     def standards(self) -> dict:
-        """JDG-06：依目前定義檔各探頭的允許誤差（取代 config.toml 的 [standards]）。"""
+        """JDG-06：依目前定義檔各探頭的允許誤差（取代 config.toml 的 [standards]）；已含生效料號 overlay（PNO）。"""
         return lan.standards(self.definition)
+
+    # ------------------------------------------------------------ 允收料號（PNO-02）
+
+    def _load_active_part(self) -> None:
+        """啟動時讀回生效料號（PNO-02，重開機後記住）；讀取失敗時退回手動模式。"""
+        try:
+            name = self.store.get_state("active_part") or ""
+            positions = self.store.load_part(name) if name else None
+        except (StoreError, AttributeError) as exc:
+            log.warning("無法讀取生效料號狀態，改為手動設定模式：%s", exc)
+            name, positions = "", None
+        if name and not positions:          # 料號已被刪除或無法讀取 → 退回手動
+            log.warning("生效料號「%s」無資料，改為手動設定模式", name)
+            name, positions = "", None
+        self.active_part, self._active_positions = name, positions
+
+    def _refresh_effective(self) -> None:
+        """依生效料號重算 self.definition/self.layout（PNO overlay）；手動模式用手動基準。"""
+        if self.active_part and self._active_positions and self._cache:
+            from . import partno
+            self.definition, self.layout = partno.effective_views(
+                self._cache, self.names, self._active_positions)
+        else:
+            self.definition, self.layout = self._base_definition, self._base_layout
+
+    def set_active_part(self, name: str) -> None:
+        """PNO-02：切換生效料號（name="" 為手動設定模式），持久化並重算有效定義與版面。
+        呼叫端須先以 partno.missing_positions 通過子集檢查（PNO-03）。切換後發出 active_part_changed。"""
+        name = name or ""
+        self.store.set_state("active_part", name)       # 持久化（StoreError 由呼叫端處理，含升級提示）
+        self.active_part = name
+        self._active_positions = self.store.load_part(name) if name else None
+        self._refresh_effective()
+        self._watch_layout()
+        self.active_part_changed.emit()
 
     def backups(self):
         return sync.backups(self.files)

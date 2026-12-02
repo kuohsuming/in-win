@@ -133,3 +133,29 @@ def test_store_parts_roundtrip():
     s.save_parts({"A板": [pos(2, 2, 0.1, -0.1)]})  # 覆蓋 A板、B板 不動
     assert s.load_part("A板") == [pos(2, 2, 0.1, -0.1)]
     assert s.list_parts() == ["A板", "B板"]
+
+
+def test_effective_views_overlay():  # PNO-02／03：套用生效料號後的定義與版面
+    from app.flatness import lan
+    from app.flatness.positions import Names
+    pr = [{"id": i + 1, "description": desc, "row": r, "point": pt, "upper": 0.2, "lower": -0.2, "enabled": True}
+          for i, (desc, (r, pt)) in enumerate(zip(["左", "左中", "右中", "右"],
+                                                  [(1, 1), (1, 2), (2, 1), (2, 2)]))]
+    dev = lan.LanDevice(mac="00:01:FC:DE:3A:75", status=lan.LIVE, ipv4="192.168.10.11",
+                        config={"key": "row-1", "name": "前排", "max_probes": 4, "probes": pr})
+    positions = [pos(1, 1, 0.3, -0.1), pos(2, 1, 0.2, -0.2)]  # 只對上 id1、id3
+    defn, layout = partno.effective_views([dev], Names.default(), positions)
+    std = lan.standards(defn)["row-1"]
+    assert (std[1].lower, std[1].upper) == (-0.1, 0.3)          # id1 (1,1) 套料號上下限
+    enabled = {p["id"] for p in layout["dl_en1"][0]["probes"]}
+    assert enabled == {1, 3}                                     # id2、id4 不在料號 → 停用、不顯示
+    assert dev.config["probes"][0]["upper"] == 0.2              # 原 devices 不被改動（overlay 用深複製）
+
+
+def test_store_state_roundtrip():  # PNO-02：生效料號重開機後記住
+    s = MemoryStore()
+    assert s.get_state("active_part") is None
+    s.set_state("active_part", "A板")
+    assert s.get_state("active_part") == "A板"
+    s.set_state("active_part", "")  # 手動模式
+    assert s.get_state("active_part") == ""

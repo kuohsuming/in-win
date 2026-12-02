@@ -61,6 +61,7 @@ class MemoryStore:
         self.calibrations: list[dict] = []
         self.names: Names | None = None  # plate_position_name（POS-03）；None 表示沒有資料
         self.parts: dict[str, list[dict]] = {}  # part_tolerance（PNO-01）：料號 → 位置上下限
+        self.state: dict[str, str] = {}         # station_state（PNO-02）：key-value（如 active_part）
 
     def _check(self):
         if not self.available:
@@ -154,6 +155,17 @@ class MemoryStore:
             for name, positions in mapping.items():
                 self.parts[name] = [dict(x) for x in positions]
             return len(mapping)
+
+    # 機台狀態（PNO-02）
+    def get_state(self, key: str) -> str | None:
+        with self._lock:
+            self._check()
+            return self.state.get(key)
+
+    def set_state(self, key: str, value: str) -> None:
+        with self._lock:
+            self._check()
+            self.state[key] = value
 
     @contextlib.contextmanager
     def transaction(self):
@@ -415,9 +427,9 @@ class MySQLStore:
             cur.execute("UPDATE lan_device SET hidden = %s, hidden_at = IF(%s, NOW(3), NULL)"
                         " WHERE mac = %s", (int(hidden), int(hidden), mac))
 
-    # 允收料號（PNO-01、PNO-04、PNO-06）
+    # 允收料號（PNO-01、PNO-04、PNO-06）、機台狀態（PNO-02）
     def _read_parts(self, sql, args=()):
-        """查詢 part_tolerance；資料表尚未建立（MySQL 1146，升級後還沒跑 sql/in-win.sql）時回傳 None。"""
+        """查詢新表（part_tolerance／station_state）；資料表尚未建立（MySQL 1146，升級後還沒跑 sql/in-win.sql）時回傳 None。"""
         import pymysql
         conn = self._connect()
         try:
@@ -426,7 +438,7 @@ class MySQLStore:
                 return cur.fetchall()
         except pymysql.MySQLError as exc:
             if exc.args and exc.args[0] == 1146:
-                log.warning("資料表 part_tolerance 不存在（請執行 sql/in-win.sql），料號功能暫無資料")
+                log.warning("料號／機台狀態資料表不存在（請執行 sql/in-win.sql），暫無資料")
                 return None
             raise StoreError(f"資料庫操作失敗：{exc}") from exc
         finally:
@@ -464,6 +476,25 @@ class MySQLStore:
                     [(name, json.dumps(positions, ensure_ascii=False)) for name, positions in mapping.items()])
             conn.commit()
             return len(mapping)
+        except pymysql.MySQLError as exc:
+            conn.rollback()
+            raise StoreError(_write_error(exc)) from exc
+        finally:
+            conn.close()
+
+    # 機台狀態（PNO-02）
+    def get_state(self, key: str) -> str | None:
+        rows = self._read_parts("SELECT v FROM station_state WHERE k = %s", (key,))
+        return rows[0][0] if rows else None
+
+    def set_state(self, key: str, value: str) -> None:
+        import pymysql
+        conn = self._connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO station_state (k, v, updated_at) VALUES (%s, %s, NOW(3)) AS n"
+                            " ON DUPLICATE KEY UPDATE v = n.v, updated_at = n.updated_at", (key, value))
+            conn.commit()
         except pymysql.MySQLError as exc:
             conn.rollback()
             raise StoreError(_write_error(exc)) from exc

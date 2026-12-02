@@ -117,6 +117,21 @@ def apply_overlay(positions, probes) -> None:
             p["enabled"] = False
 
 
+def effective_views(devices, names, positions):
+    """套用生效料號 overlay 後的 (定義檔, 主畫面版面)（PNO-02／03）。
+
+    就地覆寫傳入 devices 的深複製（不動原 devices、不寫回 dl_en1_config）：對上的位置設料號上下限並啟用、
+    其餘探頭停用；再由 lan.definition_from／screen_layout 重建，使判定（standards）與主畫面都依生效料號。
+    """
+    import copy
+
+    from . import lan
+    devs = [copy.deepcopy(d) for d in devices]
+    probes = [p for d in devs for p in ((getattr(d, "config", None) or {}).get("probes") or [])]
+    apply_overlay(positions, probes)
+    return lan.definition_from(devs, names), lan.screen_layout(devs, names)
+
+
 def check_against_machine(file_parts, machine_pos) -> list[dict]:
     """PNO-06 第二道：回傳與機台不符的料號 [{name, missing:[{row,point}]}]（依名稱排序，只列不支援的）。"""
     mpos = set(machine_pos)

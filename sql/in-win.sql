@@ -192,6 +192,17 @@ CREATE TABLE IF NOT EXISTS flatness.part_tolerance (
   DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='允收料號：各位置上下限（PNO-01）';
 
+-- 機台狀態（key-value）：目前生效料號等（PNO-02，重開機後記住）。App 帳號 SELECT／INSERT／UPDATE。
+-- 生效料號存於 key='active_part'：空字串＝手動設定模式，非空＝料號設定模式且為該料號名稱。
+CREATE TABLE IF NOT EXISTS flatness.station_state (
+  k           VARCHAR(32)  NOT NULL COMMENT '狀態鍵',
+  v           TEXT             NULL COMMENT '狀態值',
+  updated_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (k)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='機台狀態（key-value）：目前生效料號等（PNO-02）';
+
 -- 設備網路探索與 DL-EN1 設定（3.10 DSC；DL-EN1 設定的主檔，DEF-01）
 -- 每個 MAC 一筆；App 帳號沒有 DELETE 權限，設備只會新增或更新
 CREATE TABLE IF NOT EXISTS flatness.lan_device (
@@ -302,8 +313,9 @@ PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
--- 允收料號（PNO-01）：模擬資料庫結構與正式相同
+-- 允收料號（PNO-01）、機台狀態（PNO-02）：模擬資料庫結構與正式相同
 CREATE TABLE IF NOT EXISTS flatness_sim.part_tolerance LIKE flatness.part_tolerance;
+CREATE TABLE IF NOT EXISTS flatness_sim.station_state  LIKE flatness.station_state;
 
 -- -----------------------------------------------------------------------------
 -- 4. App 帳號（INS-05）
