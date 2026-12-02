@@ -75,7 +75,7 @@ def main():
     if args.fail:
         print("dnsmasq: bad option at line 3 of /etc/flatness/dnsmasq.conf", file=sys.stderr, flush=True)
         sys.exit(1)
-    out(f"DHCP, static leases only on 192.168.10.0, lease time infinite")
+    out("DHCP, static leases only on 192.168.10.0, lease time infinite")
     out(f"DHCP, sockets bound exclusively to interface {IFACE}")
     if args.scenario == "quiet":
         while True:

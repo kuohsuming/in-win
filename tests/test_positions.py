@@ -7,8 +7,8 @@ from pathlib import Path
 
 from helpers import NET, by_mac, sample_devices
 
-from flatness import bootp, definition, lan, positions, sync
-from flatness.lan import MAINT, RETIRED
+from flatness import definition, lan, positions, sync
+from flatness.lan import MAINT
 from flatness.positions import Names
 from flatness.store import MemoryStore, StoreError
 

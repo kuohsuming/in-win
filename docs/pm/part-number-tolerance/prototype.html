@@ -55,9 +55,12 @@ button,select,input{font:inherit;color:inherit}
 
 /* 模式切換列（Q1） */
 .modebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.seg{display:inline-flex;border:1.5px solid var(--ink-2);border-radius:7px;overflow:hidden}
-.seg button{border:0;background:var(--panel-2);color:var(--ink-2);padding:8px 16px;font-weight:700;cursor:pointer;font-size:15px}
-.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+/* 連體分段開關：直角（2026-12-02 PO），選中填深色、中間一條分隔線、未選滑過淡底 */
+.seg{display:inline-flex;border:1.5px solid var(--ink-2);border-radius:0}
+.seg button{border:0;border-radius:0;background:var(--panel-2);color:var(--ink-2);padding:8px 16px;font-weight:700;cursor:pointer;font-size:15px}
+.seg button+button{border-left:1.5px solid var(--ink-2)}
+.seg button:hover[aria-pressed="false"]{background:var(--line);color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-left-color:var(--ink)}
 .iobtns{margin-left:auto;display:inline-flex;gap:8px}
 .iobtn{padding:8px 14px;border:1.5px solid var(--ink-2);border-radius:6px;background:var(--panel-2);cursor:pointer;font-weight:700;font-size:14px}
 /* 匯出/匯入對話框內元件 */
@@ -186,13 +189,12 @@ tr.pn-dis td{background:var(--panel-2)}
           <option value="B板">B板</option>
           <option value="C板-五點">C板-五點</option>
         </select>
-        <button class="btn" type="button" id="loadBtn">載入</button>
         <span class="state" id="pnstate" hidden></span>
       </div>
 
       <!-- 探頭清單 -->
       <div class="plist-cap">
-        <span>已安裝的探頭（探頭 ID 依放大器串接順序自動編號 1～N；第幾排、第幾點為探頭在板子下方的位置）</span>
+        <span>已安裝的探頭</span>
       </div>
       <table class="pl" id="pl">
         <thead><tr>
@@ -289,8 +291,8 @@ function render(){
   document.getElementById('saveBtn').hidden = mode!=='pn';
   document.querySelectorAll('#seg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.mode===mode));
   document.getElementById('modeNote').innerHTML = mode==='pn'
-    ? '<b>料號設定模式</b>：上下限/啟用取自料號、可編輯；「儲存」回存目前料號、「另存為料號」存新料號（同名問覆蓋）。<b>只寫料號表，不寫回設備設定</b>。校準欄灰＝屬實機、唯讀。'
-    : '<b>手動設定模式</b>：維持現狀（JDG-06），上下限/啟用隨探頭存於 dl_en1_config。可用「另存為料號」把目前設定轉存成料號。';
+    ? '<b>料號設定模式</b>：下拉<b>選取即生效</b>（無「載入」鍵）；上下限/啟用取自料號、可編輯；「儲存（回存料號）」回存目前料號、「另存為料號」存新料號（同名問覆蓋）。<b>只寫料號表，不寫回設備設定；設備「儲存」鍵停用</b>。校準欄灰＝屬實機、唯讀。'
+    : '<b>手動設定模式</b>：維持現狀（JDG-06），上下限/啟用隨探頭存於 dl_en1_config，料號列隱藏。可用「另存為料號」把目前設定轉存成料號。';
 }
 
 // ---- 互動 ----
@@ -302,10 +304,14 @@ plb.addEventListener('input',e=>{
   else rows[i][f]=e.target.value;
 });
 document.querySelectorAll('#seg button').forEach(btn=>btn.addEventListener('click',()=>setMode(btn.dataset.mode)));
-function setMode(m){ if(m===mode)return; mode=m; if(m==='manual'){activePart=null;rows=clone(MACHINE);} render(); }
+function setMode(m){
+  if(m===mode)return; mode=m;
+  if(m==='manual'){activePart=null;rows=clone(MACHINE);render();return;}
+  render(); loadPart();            // 切到料號設定：以下拉目前選取那筆立即生效（無「載入」鍵）
+}
 
-document.getElementById('loadBtn').addEventListener('click',loadPart);
-document.getElementById('pnsel').addEventListener('change',()=>{document.getElementById('pnstate').hidden=true});
+// 選取即載入（2026-12-02 PO：已移除「載入」鍵）
+document.getElementById('pnsel').addEventListener('change',loadPart);
 function loadPart(){
   const pn=document.getElementById('pnsel').value, def=PARTS[pn];
   const machKeys=new Set(MACHINE.map(key));

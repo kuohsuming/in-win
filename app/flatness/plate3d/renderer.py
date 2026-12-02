@@ -10,12 +10,12 @@ import math
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF,
+from PySide6.QtGui import (QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF,
                            QTransform)
 
 from ..ui.theme import C, num_font, text_font
 from .config import fmt
-from .model import STANDARD, SurfaceModel
+from .model import SurfaceModel
 
 ELEVATION = 15.0          # 仰角（度）
 AZIMUTH0 = -45.0          # rot = 0 時從左前方 45° 看
@@ -113,8 +113,6 @@ def render(p: QPainter, w: float, h: float, model: SurfaceModel, rot_deg: float,
         rx, ry = rotp(x, y)
         return QPointF(ccx + sc * rx, ccy + sc * ry)
 
-    gx = [L * i / (nx - 1) for i in range(nx)]
-    gy = [W * j / (ny - 1) for j in range(ny)]
     # 把網格各點上色成一張小圖，再用雙線性平滑放大貼到板面，顏色連續漸層（不馬賽克）
     hm = QImage(nx, ny, QImage.Format_ARGB32)
     for j in range(ny):
@@ -155,7 +153,6 @@ def render(p: QPainter, w: float, h: float, model: SurfaceModel, rot_deg: float,
         sp = scr(pt.x, pt.y)
         num = str(numof[pt.key])
         box = QRectF(sp.x() - 11, sp.y() - 21, 22, 15)
-        z = model.z_mm.get(pt.key)
         if pt.value_mm is None:
             p.setPen(QPen(QColor(pal["ng"]), 3, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(sp.x() - 5, sp.y() - 5), QPointF(sp.x() + 5, sp.y() + 5))

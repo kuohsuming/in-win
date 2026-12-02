@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path[:0] = ["app", "tests"]
 import test_ui
 from test_ui import pump
-from helpers import sample_devices, by_mac
+from helpers import sample_devices
 OUT = Path("docs/manual/images")
 
 class Shots(test_ui.UiBase):

@@ -1,0 +1,13 @@
+# Lint 基準（2026-12-02 建立）：以 ruff 預設規則組為準——抓真正的錯誤（未使用的匯入／變數、
+# 語法與邏輯疑慮），不做會製造大量無謂 diff 的風格重排（未選 I001 匯入排序、E501 行長）。
+# 執行：.venv/bin/ruff check app/ tests/ scripts/
+
+target-version = "py311"
+line-length = 125          # 本專案既有風格（最長行約 120）
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# 手動截圖腳本：刻意寫得緊湊（分號／單行 if）並在設好 sys.path 後才 import
+"scripts/manual-shots.py" = ["E401", "E402", "E701", "E702"]

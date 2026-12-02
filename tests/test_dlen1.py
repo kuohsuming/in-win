@@ -86,7 +86,7 @@ class Gt2:
             elif no in self.mem:
                 self.mem[no] = v
             else:
-                return f"ER,SW,255"
+                return "ER,SW,255"
             return ",".join(f[:3])
         if f[0] == "SR" and f[1] == "02":
             no = int(f[2])

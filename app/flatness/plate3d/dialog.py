@@ -6,18 +6,17 @@
 
 from __future__ import annotations
 
-import html
 import logging
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..ui.theme import C, num_font, text_font
 from ..ui.widgets import Backdrop, show_message
 from .config import PlateConfig
-from .model import DETRENDED, MODE_NAME, STANDARD, RefuseError, Snapshot, SurfaceModel, build_model, check
+from .model import DETRENDED, STANDARD, RefuseError, Snapshot, SurfaceModel, build_model, check
 from .renderer import SHADE, STEP_DEG, STEP_MS
 from .widget import Plate3DView
 

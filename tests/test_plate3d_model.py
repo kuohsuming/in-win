@@ -6,7 +6,7 @@ import unittest
 from helpers import ROOT  # noqa: F401  路徑設定
 
 from flatness.plate3d.config import PlateConfig
-from flatness.plate3d.model import DETRENDED, STANDARD, ProbeReading, RefuseError, build_model, check
+from flatness.plate3d.model import DETRENDED, ProbeReading, RefuseError, build_model, check
 
 VECTORS = json.loads((ROOT / "tests" / "data" / "plate3d_vectors.json").read_text(encoding="utf-8"))
 NAMES = ["左", "左中", "右中", "右"]

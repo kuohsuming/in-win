@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import bootp, bootp_watch, calibrate, definition, lan, netinfo, partno, positions
-from ..lan import DL_STATUSES, LIVE, MAINT, OTHER, RETIRED, STATUS_NAME, STATUS_SHORT, UNCLASSIFIED
+from ..lan import LIVE, MAINT, OTHER, RETIRED, STATUS_NAME, STATUS_SHORT, UNCLASSIFIED
 from ..store import StoreError
 from .theme import C, tag_style
 from .widgets import Backdrop, MessageDialog, Toast, ask_text, pick_path, show_message
@@ -1326,6 +1326,13 @@ class SettingsDialog(QDialog):
             self._warn(f"匯入失敗：{exc}")
             return
         self._part_refresh()
+        if self.part_mode:   # 料號模式下匯入：表格上下限要跟著新資料走，不能停在舊值
+            active = getattr(self.backend, "active_part", "") or ""
+            if active:
+                if active in to_write:          # 生效料號被這次匯入覆蓋 → 重新套用新的上下限
+                    self._enter_part_mode(active, quiet=True)
+            elif self.part_combo.currentText().strip():   # 原本無料號可選 → 套用現在選到的那筆
+                self._enter_part_mode(self.part_combo.currentText().strip(), quiet=True)
         self.toast.show_text(f"已匯入 {n} 個料號" + (f"（{len(existing)} 個略過）" if existing and not overwrite else ""))
 
     def _part_export(self):
@@ -1427,17 +1434,12 @@ class SettingsDialog(QDialog):
 
     @staticmethod
     def _usb_start():
-        """匯入匯出的起始目錄：優先隨身碟（/media/<user> 下的掛載點，EXP-06），否則家目錄。"""
-        import os
-        from pathlib import Path
-        media = Path("/media") / os.environ.get("USER", "")
-        try:
-            for p in sorted(media.iterdir()):
-                if p.is_dir() and os.path.ismount(p):
-                    return str(p)
-        except Exception:
-            pass
-        return str(Path.home())
+        """匯入匯出的起始目錄：優先已掛載的隨身碟，否則家目錄（EXP-06）。
+
+        與主畫面「下載測試數據」共用同一份偵測（detect_data_dir），避免兩處行為分歧。
+        """
+        from .main_window import detect_data_dir   # 函式內匯入：main_window 也會匯入本模組
+        return str(detect_data_dir())
 
     def _button_row(self, btn) -> int:
         for r in range(self.probe_table.rowCount()):

@@ -38,7 +38,9 @@ blockquote { border-left: 4px solid #e0a800; background:#fff8e1; margin: .6em 0;
 def main() -> int:
     src = DIR / (sys.argv[1] if len(sys.argv) > 1 else "操作說明書.md")
     out = src.with_suffix(".pdf")
-    slug = lambda v, _s: re.sub(r"[^\w\-]", "", v.strip().lower().replace(" ", "-"))
+    def slug(v, _s):
+        return re.sub(r"[^\w\-]", "", v.strip().lower().replace(" ", "-"))
+
     body = markdown.markdown(src.read_text(encoding="utf-8"), extensions=["tables", "fenced_code", "toc", "sane_lists"],
                              extension_configs={"toc": {"slugify": slug}})
     body = re.sub(r'<p><img alt="([^"]*)" src="([^"]*)" ?/?></p>',

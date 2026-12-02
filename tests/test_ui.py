@@ -367,6 +367,51 @@ class SettingsDialogTest(UiBase):
         self.assertEqual(self.store.load_part("A板")[0]["upper"], 0.1)                         # 保留舊值
         self.assertIn("B板", self.store.list_parts())                                          # 新料號仍寫入
 
+    def test_part_import_refreshes_active_limits(self):  # 料號模式下匯入覆蓋生效料號 → 表格上下限同步更新
+        from unittest import mock
+        from flatness import partno
+        from flatness.ui import settings_dialog as sd
+        from flatness.ui.settings_dialog import P_UP
+        d = self.dlg
+        mac = sample_devices()[0].mac
+        d.select(mac)
+        self._give_positions()
+        cells = ((1, 1), (1, 2), (2, 1), (2, 2))
+        self.store.save_parts({"A板": [{"row": r, "point": p, "upper": 0.1, "lower": -0.1}
+                                       for r, p in cells]})
+        d._part_refresh()
+        d.part_combo.setCurrentText("A板")
+        d._set_part_mode(True)                               # 生效中，表格為 0.1
+        self.assertEqual(self.be.active_part, "A板")
+        self.assertEqual(d.probe_table.cellWidget(0, P_UP).value(), 0.1)
+        f = os.path.join(tempfile.mkdtemp(), "in.xlsx")      # 匯入同名料號、上限改 0.4
+        partno.write_xlsx(f, {"A板": [{"row": r, "point": p, "upper": 0.4, "lower": -0.4}
+                                      for r, p in cells]})
+        with mock.patch.object(sd, "pick_path", lambda *a, **k: f), \
+             mock.patch.object(sd, "show_message", lambda *a, **k: 2):   # 全部覆蓋
+            d._part_import()
+        self.assertEqual(d.probe_table.cellWidget(0, P_UP).value(), 0.4)  # 表格跟著更新
+        # 後端快取的生效料號資料也必須重讀，否則產線判定會停在舊的上下限
+        self.assertEqual({p["upper"] for p in self.be._active_positions}, {0.4})
+
+    def test_usb_start_prefers_mounted_disk(self):  # EXP-06：料號匯入匯出與「下載測試數據」共用隨身碟偵測
+        from pathlib import Path
+        from unittest import mock
+        from flatness.ui import main_window as mw
+        d = self.dlg
+        with tempfile.TemporaryDirectory() as root:
+            media = Path(root) / "media" / "tester"
+            usb = media / "MYUSB"
+            usb.mkdir(parents=True)
+            with mock.patch.object(mw, "MEDIA_ROOT", Path(root) / "media"), \
+                 mock.patch.object(mw.getpass, "getuser", return_value="tester"), \
+                 mock.patch.object(mw.os.path, "ismount", lambda p: str(p) == str(usb)):
+                self.assertEqual(d._usb_start(), str(usb))          # 有插碟 → 碟上
+            with mock.patch.object(mw, "MEDIA_ROOT", Path(root) / "media"), \
+                 mock.patch.object(mw.getpass, "getuser", return_value="tester"), \
+                 mock.patch.object(mw.os.path, "ismount", lambda p: False):
+                self.assertEqual(d._usb_start(), str(Path.home()))  # 沒插碟 → 家目錄
+
     def test_part_import_rejects_bad_file(self):  # PNO-06 第一道：格式不合 → 告警、不寫入
         from unittest import mock
         from flatness.ui import settings_dialog as sd
@@ -936,7 +981,6 @@ class SettingsDialogTest(UiBase):
         self.assertFalse(d.is_dirty())
 
     def test_move_unsaved_classified_device(self):  # DSC-17：類型尚未儲存也可調整順序
-        from flatness import lan
         d = self.dlg
         d.select("00:01:FC:12:39:A0")
         d.status_box.setCurrentIndex(1)            # 設為使用中（尚未儲存）
@@ -1041,7 +1085,6 @@ class ScreenFitTest(UiBase):
         return row.mapTo(vp, row.rect().bottomLeft()).y()
 
     def test_tiles_never_squeezed(self):  # UI-11：出現結果、說明或粗邊框時，測量值不被壓扁裁切
-        from flatness import measure
         from flatness.measure import ERR, LO, OK
         for n in (1, 4, 6):
             win = self.window(n, probes=2 if n == 1 else 4)
@@ -1159,7 +1202,7 @@ class MainWindowTest(UiBase):
 
     def positioned(self, mapping=None, names=None):
         """sample_devices 加上探頭位置：預設前排在第 1 排、中排第 2 排、後排第 3 排（點 1～4）。"""
-        from flatness import lan, positions
+        from flatness import positions
         old = self.store.load()
         new = [d.copy() for d in old]
         rows = {"00:01:FC:DE:3A:75": 1, "00:01:FC:DE:3A:76": 2, "00:01:FC:DE:3A:77": 3}
@@ -1614,11 +1657,12 @@ class MainWindowTest(UiBase):
             self.assertIn(str(sub / "x.xlsx"), dlg.info.text())
             dlg._save()
             self.assertTrue((sub / "x.xlsx").exists())
-            with mock.patch.object(mw.QFileDialog, "exec", return_value=mw.QDialog.Accepted), \
-                    mock.patch.object(mw.QFileDialog, "selectedFiles", return_value=[tmp.name]):
+            from flatness.ui import widgets                                     # 選檔實際走 widgets.pick_path
+            with mock.patch.object(widgets.QFileDialog, "exec", return_value=mw.QDialog.Accepted), \
+                    mock.patch.object(widgets.QFileDialog, "selectedFiles", return_value=[tmp.name]):
                 dlg._choose_folder()                                             # 變更資料夾（App 內建視窗）
             self.assertEqual((dlg.folder, dlg.folder_edit.text()), (Path(tmp.name), tmp.name))
-            with mock.patch.object(mw.QFileDialog, "exec", return_value=mw.QDialog.Rejected):
+            with mock.patch.object(widgets.QFileDialog, "exec", return_value=mw.QDialog.Rejected):
                 dlg._choose_folder()                                             # 取消：不變
             self.assertEqual(dlg.folder, Path(tmp.name))
             dlg.folder_edit.textEdited.emit(str(sub / "gone"))                   # 不存在的資料夾
@@ -1630,9 +1674,12 @@ class MainWindowTest(UiBase):
         from flatness.ui import main_window as mw
         with tempfile.TemporaryDirectory() as root:
             root_p = Path(root)
-            home_p = root_p / "home"; home_p.mkdir()
-            media = root_p / "media" / "tester"; media.mkdir(parents=True)
-            usb = media / "MYUSB"; usb.mkdir()
+            home_p = root_p / "home"
+            home_p.mkdir()
+            media = root_p / "media" / "tester"
+            media.mkdir(parents=True)
+            usb = media / "MYUSB"
+            usb.mkdir()
             with mock.patch.object(mw, "MEDIA_ROOT", root_p / "media"), \
                     mock.patch.object(mw.getpass, "getuser", return_value="tester"), \
                     mock.patch.object(mw.Path, "home", return_value=home_p):
@@ -1690,7 +1737,7 @@ class MainWindowTest(UiBase):
                          (measure.OK, measure.HI, measure.LO))
 
     def test_settings_saved_rebuilds_and_detects(self):  # 5.10 儲存後
-        from flatness import lan, sync
+        from flatness import lan
         w = self.win
         w.detect()
         self.wait_state("idle")

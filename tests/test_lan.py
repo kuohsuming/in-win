@@ -3,7 +3,7 @@
 import ipaddress
 import unittest
 
-from helpers import NET, by_mac, dl, sample_devices
+from helpers import NET, by_mac, sample_devices
 
 from flatness import lan
 from flatness.lan import LIVE, MAINT, OTHER, RETIRED, UNCLASSIFIED, LanDevice
@@ -23,7 +23,7 @@ class OutputTest(unittest.TestCase):
         devs = sample_devices()
         by_mac(devs)["00:01:FC:DE:3A:76"].status = MAINT
         text = lan.render_hosts(devs)
-        lines = [l for l in text.splitlines() if not l.startswith("#")]
+        lines = [ln for ln in text.splitlines() if not ln.startswith("#")]
         self.assertEqual(lines, ["00:01:fc:de:3a:75,192.168.10.11,row-1",
                                  "00:01:fc:de:3a:77,192.168.10.13,row-3",
                                  "00:01:fc:de:3a:76,192.168.10.12,row-2",

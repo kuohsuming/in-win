@@ -30,7 +30,7 @@ class SyncTest(unittest.TestCase):
         r = sync.startup(self.store, self.files, NET)
         self.assertTrue(r.changed and r.db_ok and r.problem is None)
         self.assertEqual([d["key"] for d in self.defn()["dl_en1"]], ["row-1", "row-2", "row-3"])
-        hosts = [l for l in self.files.hosts_path.read_text().splitlines() if not l.startswith("#")]
+        hosts = [ln for ln in self.files.hosts_path.read_text().splitlines() if not ln.startswith("#")]
         self.assertEqual(len(hosts), 4)
 
     def test_startup_unchanged_does_not_rewrite(self):  # DSC-06-A4
