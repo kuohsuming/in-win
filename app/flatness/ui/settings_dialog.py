@@ -491,11 +491,14 @@ class SettingsDialog(QDialog):
         partbar.addWidget(self.part_combo)
         self.btn_part_load = _btn("載入（生效）", "small", self._part_load)
         self.btn_part_load.setToolTip("以此料號作為產線 OK／NG 判定依據（PNO-02／03）")
+        self.btn_part_save = _btn("儲存回料號", "small", self._part_save)
+        self.btn_part_save.setToolTip("以目前各探頭的位置與上下限更新（覆蓋）目前生效的料號（PNO-04）")
         self.btn_part_saveas = _btn("另存為料號", "small", self._part_saveas)
-        self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成料號（PNO-04）")
+        self.btn_part_saveas.setToolTip("把目前各探頭的位置與上下限存成新料號（PNO-04）")
         self.btn_part_import = _btn("匯入料號", "small", self._part_import)
         self.btn_part_export = _btn("匯出料號", "small", self._part_export)
-        for b in (self.btn_part_load, self.btn_part_saveas, self.btn_part_import, self.btn_part_export):
+        for b in (self.btn_part_load, self.btn_part_save, self.btn_part_saveas,
+                  self.btn_part_import, self.btn_part_export):
             partbar.addWidget(b)
         partbar.addStretch()
         self.part_active_label = _label("", "note")
@@ -1059,10 +1062,11 @@ class SettingsDialog(QDialog):
             self.part_combo.setCurrentText(cur)
         self.part_combo.blockSignals(False)
         editable = not self.read_only
+        active = getattr(self.backend, "active_part", "") or ""
         self.btn_part_load.setEnabled(bool(names) and editable)
+        self.btn_part_save.setEnabled(bool(active) and editable)
         self.btn_part_saveas.setEnabled(editable)
         self.btn_part_import.setEnabled(editable)
-        active = getattr(self.backend, "active_part", "") or ""
         self.part_active_label.setText(f"生效料號：{active}" if active else "判定依據：手動設定")
 
     def _part_load(self):
@@ -1115,6 +1119,29 @@ class SettingsDialog(QDialog):
         self.part_combo.setCurrentText(name)
         self.toast.show_text(f"已儲存料號「{name}」（{len(clean)} 點）")
 
+    def _part_save(self):
+        """PNO-04 儲存：以目前各探頭位置與上下限更新（覆蓋）目前生效的料號。"""
+        name = getattr(self.backend, "active_part", "") or ""
+        if not name:
+            self._warn("目前沒有生效料號可回存。請先「載入（生效）」一個料號，或用「另存為料號」。")
+            return
+        try:
+            clean = partno.validated(self._current_positions())
+        except partno.PartError as exc:
+            self._warn(f"目前設定無法存成料號：{exc}")
+            return
+        if show_message(self, f"以目前各探頭的位置與上下限更新（覆蓋）料號「{name}」？",
+                        title="儲存回料號", buttons=("取消", "更新"), primary=1, kind="warn") != 1:
+            return
+        try:
+            self.backend.store.save_parts({name: clean})
+            self.backend.set_active_part(name)   # 重新套用（位置／上下限可能已變）
+        except Exception as exc:
+            self._warn(f"無法儲存料號：{exc}")
+            return
+        self._part_refresh()
+        self.toast.show_text(f"已更新料號「{name}」（{len(clean)} 點）")
+
     def _part_import(self):
         path = pick_path(self, "匯入料號（選 Excel 檔）", self._usb_start(), mode="open",
                          name_filter="Excel (*.xlsx)")
@@ -1161,6 +1188,10 @@ class SettingsDialog(QDialog):
         if not all_parts:
             self._warn("目前沒有料號可匯出。")
             return
+        chosen = self._pick_export_parts(sorted(all_parts, key=str))   # None＝取消
+        if chosen is None:
+            return
+        parts = {n: all_parts[n] for n in chosen}
         path = pick_path(self, "匯出料號到", self._usb_start() + "/料號.xlsx", mode="save",
                          name_filter="Excel (*.xlsx)")
         if not path:
@@ -1168,11 +1199,60 @@ class SettingsDialog(QDialog):
         if not path.endswith(".xlsx"):
             path += ".xlsx"
         try:
-            n = partno.write_xlsx(path, all_parts)
+            n = partno.write_xlsx(path, parts)
         except Exception as exc:
             self._warn(f"匯出失敗：{exc}")
             return
         self.toast.show_text(f"已匯出 {n} 個料號到 {path}")
+
+    def _pick_export_parts(self, names):
+        """匯出選取器（PNO-06）：預設全不勾、可搜尋、全選／全不選；回傳勾選清單或 None（取消）。"""
+        dlg = QDialog(self)
+        dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        v = QVBoxLayout(dlg)
+        v.addWidget(_label("勾選要匯出的料號（預設全不勾；按「全選」＝全部匯出）", "label", True))
+        bar = QHBoxLayout()
+        search = QLineEdit()
+        search.setPlaceholderText("搜尋料號名稱…")
+        btn_all = QPushButton("全選")
+        btn_none = QPushButton("全不選")
+        bar.addWidget(search, 1)
+        bar.addWidget(btn_all)
+        bar.addWidget(btn_none)
+        v.addLayout(bar)
+        lst = QListWidget()
+        for n in names:
+            it = QListWidgetItem(n)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked)
+            lst.addItem(it)
+        v.addWidget(lst)
+        search.textChanged.connect(
+            lambda q: [lst.item(i).setHidden(bool(q.strip()) and q.strip() not in lst.item(i).text())
+                       for i in range(lst.count())])
+        btn_all.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.Checked)
+                     for i in range(lst.count()) if not lst.item(i).isHidden()])
+        btn_none.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.Unchecked) for i in range(lst.count())])
+        foot = QHBoxLayout()
+        foot.addStretch()
+        cancel = QPushButton("取消")
+        ok = QPushButton("匯出")
+        ok.setProperty("kind", "primary")
+        cancel.clicked.connect(dlg.reject)
+        ok.clicked.connect(dlg.accept)
+        foot.addWidget(cancel)
+        foot.addWidget(ok)
+        v.addLayout(foot)
+        dlg.resize(380, 440)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        chosen = [lst.item(i).text() for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked]
+        if not chosen:
+            self._warn("沒有勾選任何料號。")
+            return None
+        return chosen
 
     @staticmethod
     def _usb_start():

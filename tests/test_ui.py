@@ -250,6 +250,18 @@ class SettingsDialogTest(UiBase):
         self.assertEqual(len(poss), 4)
         self.assertIn({"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}, poss)
 
+    def test_part_save_requires_active(self):  # PNO-04：儲存回料號需有生效料號
+        d = self.dlg
+        self._give_positions()
+        self.assertFalse(d.btn_part_save.isEnabled())       # 無生效料號 → 停用
+        self.warnings.clear()
+        d._part_save()
+        self.assertTrue(self.warnings)                       # 告警：沒有生效料號
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}]})
+        self.be.set_active_part("A板")
+        d._part_refresh()
+        self.assertTrue(d.btn_part_save.isEnabled())         # 生效後 → 啟用
+
     def test_lower_above_upper_blocks_save(self):  # JDG-06-A3
         d = self.dlg
         d.select("00:01:FC:DE:3A:76")
