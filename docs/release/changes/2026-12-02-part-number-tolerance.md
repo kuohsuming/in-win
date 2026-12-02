@@ -30,5 +30,6 @@
    - ✅ 資料層:`part_tolerance`／`station_state` 表、`partno.py`(驗證/overlay/匯入匯出/effective_views)、store 存取(增量 1)。
    - ✅ 判定接點:`backend` 生效料號 overlay、重開機記住(`set_active_part`／`_refresh_effective`，增量 2b)。
    - ✅ 設備設定 UI 階段 1:料號列(載入生效/另存/匯入/匯出)、子集告警、兩道匯入檢查(增量 3)。
-   - ⏳ 階段 2:料號模式表格可編輯 + 儲存回存(PNO-04 儲存／PNO-05)、匯出「指定料號」勾選清單、主畫面生效料號 badge。
+   - ✅ 主畫面生效料號 badge(PNO-02，增量 5):頂端顯示「料號：X」(綠)／「手動設定」(灰)，`active_part_changed`→更新 + 依 overlay 版面重建。
+   - ⏳ 階段 2:料號模式表格可編輯 + 儲存回存(PNO-04 儲存／PNO-05)、匯出「指定料號」勾選清單。
 4. 測試:✅ 資料層 18 項、UI 子集/生效 2 項;待補 PNO-04 儲存回存、匯入匯出整合測試。

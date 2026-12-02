@@ -931,9 +931,12 @@ class MainWindow(QMainWindow):
         backend.devices_seen.connect(self._on_seen)
         backend.bootp_refusals.connect(self._on_bootp_refusals)
         backend.db_state.connect(lambda ok: self.set_flag("db", None if ok else "無法讀取資料庫，使用上次的設定"))
+        if hasattr(backend, "active_part_changed"):   # PNO-02：生效料號切換 → 更新 badge 與版面
+            backend.active_part_changed.connect(self._on_active_part_changed)
         r = backend.startup_result
         if r is not None and r.problem:
             self.set_flag("db", r.problem)
+        self._update_part_badge()
         self.rebuild(backend.layout)
 
     # ------------------------------------------------------------------ 版面
@@ -1024,6 +1027,9 @@ class MainWindow(QMainWindow):
         title = QLabel("表面平整檢查")
         title.setFont(text_font(20, 700))
         lay.addWidget(title)
+        self.part_badge = QLabel()            # 生效料號（PNO-02）：產線判定依據
+        self.part_badge.setFont(text_font(15, 700))
+        lay.addWidget(self.part_badge)
         lay.addStretch()
         self.flag_box = QHBoxLayout()
         self.flag_box.setSpacing(8)
@@ -1051,6 +1057,25 @@ class MainWindow(QMainWindow):
         self.btn_settings.clicked.connect(self.open_settings)
         lay.addWidget(self.btn_settings)
         return bar
+
+    def _update_part_badge(self):
+        """PNO-02：主畫面頂端顯示目前判定依據（生效料號或手動設定）。"""
+        active = getattr(self.backend, "active_part", "") or ""
+        if active:
+            self.part_badge.setText(f"料號：{active}")
+            self.part_badge.setStyleSheet(
+                f"QLabel {{ background:{C['go-soft']}; color:{C['go']}; border:1.5px solid {C['go']};"
+                f" border-radius:6px; padding:4px 12px; }}")
+        else:
+            self.part_badge.setText("手動設定")
+            self.part_badge.setStyleSheet(
+                f"QLabel {{ background:{C['panel-2']}; color:{C['ink-2']}; border:1px solid {C['line']};"
+                f" border-radius:6px; padding:4px 12px; }}")
+
+    def _on_active_part_changed(self):
+        """生效料號切換後：更新 badge，並依新的（已套 overlay 的）版面重建主畫面。"""
+        self._update_part_badge()
+        self.rebuild(self.backend.layout)
 
     def _tool(self, text, icon, slot):
         b = QPushButton(text)

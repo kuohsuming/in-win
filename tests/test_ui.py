@@ -976,6 +976,14 @@ class MainWindowTest(UiBase):
         self.win._retry_timer.stop()
         self.win.deleteLater()
 
+    def test_part_badge_reflects_active(self):  # PNO-02：主畫面生效料號 badge
+        self.assertEqual(self.win.part_badge.text(), "手動設定")
+        self.store.save_parts({"A板": [{"row": 1, "point": 1, "upper": 0.3, "lower": -0.1}]})
+        self.be.set_active_part("A板")
+        self.assertEqual(self.win.part_badge.text(), "料號：A板")
+        self.be.set_active_part("")
+        self.assertEqual(self.win.part_badge.text(), "手動設定")
+
     def wait_state(self, *states, timeout=3.0):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
